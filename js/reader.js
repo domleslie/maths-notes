@@ -4,7 +4,7 @@ import { getPages, getWords, lessons, putWords } from './store.js';
 import { pagePrint } from './export.js';
 import { parseFormula } from './formula.js';
 
-const STORE = 'recogniser-1'; // change when anything in js/recognise/ changes
+const STORE = 'recogniser-2'; // change when anything in js/recognise/ changes
 const home = new URL('./recognise/', import.meta.url);
 let lib;
 const load = () => (lib ??= import('./recognise/index.js').catch(e => { lib = null; throw e; }));
