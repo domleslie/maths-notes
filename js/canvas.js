@@ -14,6 +14,7 @@ import { makeShape, levelled, recognise, isScribble } from './shapes.js';
 import { placeGraph, snapToGraph } from './graph.js';
 import { drawItem, tapTarget } from './items.js';
 import { sheet } from './assets.js';
+import { night, shaded } from './dark.js';
 
 export const A4 = { w: 794, h: 1123 };
 const GAP = 44, EDGE = 14;
@@ -38,18 +39,22 @@ export const newPage = paper => ({ id: uid(), ...A4, paper, items: [] });
 // Covers always sit on top of whatever they hide.
 const inOrder = items => (items.some(it => it.t === 'k') ? [...items.filter(it => it.t !== 'k'), ...items.filter(it => it.t === 'k')] : items);
 
+const all = new Set(), hand = { last: -1e9, seen: false };
+const writing = () => { for (const s of all) if (s.act) return true; return false; };
+
 export class Surface {
   /**
    * opts: live settings object (tool, colours, sizes, switches)
    * on:   callbacks { change, view, select, placed, stats, hint, tap }
    * tools: ruler, protractor and compass
+   * frame: an element the size of the window, if `host` shows only a part of it
    */
-  constructor(host, opts, on, tools) {
-    this.host = host; this.opts = opts; this.on = on; this.tools = tools;
+  constructor(host, opts, on, tools, frame = host) {
+    this.host = host; this.frame0 = frame; this.opts = opts; this.on = on; this.tools = tools;
     this.replay = null;    // { from, to, now }: ink written later than `now` is faded
-    this.base = host.querySelector('#base'); this.top = host.querySelector('#top');
-    this.b = this.base.getContext('2d', { alpha: false });
-    this.t = this.top.getContext('2d');
+    [this.base, this.top] = host.querySelectorAll('canvas');
+    this.b = shaded(this.base.getContext('2d', { alpha: false }));
+    this.t = shaded(this.top.getContext('2d'));
     this.pages = [newPage('grid')];
     this.view = { s: 1, x: 0, y: 0 };
     this.past = []; this.future = [];
@@ -57,13 +62,29 @@ export class Surface {
     this.act = null;       // what the Pencil is doing now
     this.fingers = new Map();
     this.ignored = new Set();
-    this.lastPen = -1e9;
-    this.penSeen = false;
+    all.add(this);
     this.inset = 56;       // height covered by the toolbar
+    this.foot = 0;         // height covered at the bottom
     this.pad = [0, 0];     // width covered at the left and right
+    this.port = null;      // the only part that shows, as [x0, y0, x1, y1]
     this.bind();
     this.resize(true);
   }
+
+  // The hand is the same whichever page it writes on.
+  get lastPen() { return hand.last; }
+  set lastPen(t) { hand.last = t; }
+  get penSeen() { return hand.seen; }
+  set penSeen(v) { hand.seen = v; }
+
+  /** The space the bars leave has changed. */
+  room({ inset, pad, foot }) {
+    const same = inset === this.inset && pad.join() === this.pad.join();
+    Object.assign(this, { inset, pad, foot });
+    if (same) { this.clampView(); this.redraw(); } else this.fit();
+  }
+  /** The middle of the part of the page that shows. */
+  get middle() { return [(this.W + this.pad[0] - this.pad[1]) / 2, (this.H - this.foot + this.inset) / 2]; }
 
   // ---------- pages, history ----------
 
@@ -73,7 +94,7 @@ export class Surface {
     this.layout(); this.current = Math.min(at, pages.length - 1); this.fit(); this.on.select();
   }
   /** True when the Pencil has been up for a moment, so slower work will not be felt. */
-  get idle() { return !this.act && performance.now() - this.lastPen > 400; }
+  get idle() { return !writing() && performance.now() - this.lastPen > 400; }
 
   /** Replace the pages, remembering `before` for undo. */
   commit(pages, before = this.pages) {
@@ -144,8 +165,10 @@ export class Surface {
     if (this.act) this.up({ pointerId: this.act.id, type: 'pointercancel' });
     const mid = first ? null : this.toDoc(this.W / 2, this.inset);
     this.dpr = Math.min(3, window.devicePixelRatio || 1);
-    this.W = this.host.clientWidth; this.H = this.host.clientHeight;
+    this.W = this.frame0.clientWidth; this.H = this.frame0.clientHeight;
+    if (!this.host.clientWidth) { for (const c of [this.base, this.top]) c.width = c.height = 1; return; } // not showing
     for (const c of [this.base, this.top]) {
+      if (this.frame0 !== this.host) Object.assign(c.style, { width: this.W + 'px', height: this.H + 'px' });
       c.width = Math.round(this.W * this.dpr); c.height = Math.round(this.H * this.dpr);
     }
     this.layout();
@@ -162,7 +185,7 @@ export class Surface {
     this.goTo(Math.min(at, this.pages.length - 1));
   }
   goTo(i) { this.stopGlide(); this.view.y = this.inset + EDGE - this.tops[i] * this.view.s; this.clampView(); this.redraw(); }
-  zoomTo(s, cx = (this.W + this.pad[0] - this.pad[1]) / 2, cy = (this.H + this.inset) / 2) {
+  zoomTo(s, cx = this.middle[0], cy = this.middle[1]) {
     s = Math.max(Math.min(0.4, this.fitScale()), Math.min(8, s));
     const [dx, dy] = this.toDoc(cx, cy);
     this.view = { s, x: cx - dx * s, y: cy - dy * s };
@@ -176,8 +199,8 @@ export class Surface {
     const [l, r] = this.pad, free = this.W - l - r;
     v.x = w + EDGE * 2 <= free ? l + (free - w) / 2 : Math.min(l + EDGE, Math.max(this.W - r - w - EDGE, v.x));
     const top = this.inset + EDGE;
-    v.y = Math.min(top, Math.max(Math.min(top, this.H * 0.6 - h), v.y));
-    const mid = this.toDoc(0, (this.H + this.inset) / 2)[1];
+    v.y = Math.min(top, Math.max(Math.min(top, (this.H - this.foot) * 0.6 - h), v.y));
+    const mid = this.toDoc(0, this.middle[1])[1];
     this.current = this.pageAtY(mid);
     this.on.view();
   }
@@ -208,7 +231,7 @@ export class Surface {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = '#d5dade';
     c.fillRect(0, 0, this.base.width, this.base.height);
-    const [vx0, vy0] = this.toDoc(0, 0), [vx1, vy1] = this.toDoc(this.W, this.H);
+    const [l, t, r, b] = this.port ?? [0, 0, this.W, this.H], [vx0, vy0] = this.toDoc(l, t), [vx1, vy1] = this.toDoc(r, b);
     this.pages.forEach((p, i) => {
       const top = this.tops[i], left = this.left(i);
       if (top > vy1 || top + p.h < vy0) return;
@@ -354,7 +377,7 @@ export class Surface {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'pen') this.penSeen = true;
     if (this.act) this.up({ pointerId: this.act.id, type: 'pointerup' });
-    this.dropFingers();
+    for (const s of all) s.dropFingers(); // the hand may rest on the page beside
     this.stopGlide();
     if (this.laser && this.opts.tool !== 'laser') this.laserOff();
     this.host.setPointerCapture?.(e.pointerId);
@@ -522,7 +545,7 @@ export class Surface {
     // Pen ink goes straight on the page. Highlighter is see-through, so the whole
     // stroke is kept on the top layer until it is finished.
     this.top.style.opacity = tool === 'hl' ? HIGHLIGHT_ALPHA : 1;
-    this.top.style.mixBlendMode = tool === 'hl' ? 'multiply' : '';
+    this.top.style.mixBlendMode = tool !== 'hl' ? '' : night.on ? 'screen' : 'multiply';
     for (const c of [this.b, this.t]) {
       c.save(); this.aim(c, act.page); this.clipPage(c, act.page);
       c.lineCap = c.lineJoin = 'round'; c.strokeStyle = inkStyle(c, { c: act.c, ...act.look });
@@ -670,6 +693,7 @@ export class Surface {
     this.laser = this.laser.map(t => t.filter(p => now - p[2] < LASER_MS || (held && p === t.at(-1) && t === this.laser.at(-1)))).filter((t, i, all) => t.length || (held && i === all.length - 1));
     if (!this.laser.length || this.laserPage >= this.pages.length) return this.laserOff();
     this.clearTop();
+    c.raw = true;
     c.save(); this.aim(c, this.laserPage); c.lineCap = c.lineJoin = 'round';
     for (const t of this.laser) {
       if (!t.length) continue;
@@ -679,7 +703,7 @@ export class Surface {
       for (const p of t) c.lineTo(p[0], p[1]);
       for (const [w, s] of [[15, 'rgba(255,45,45,.22)'], [8, 'rgba(255,45,45,.55)'], [3, '#fff']]) { c.lineWidth = w * px; c.strokeStyle = s; c.stroke(); }
     }
-    c.restore();
+    c.restore(); c.raw = false;
     this.glow = requestAnimationFrame(() => this.drawLaser());
   }
 
@@ -828,7 +852,7 @@ export class Surface {
   /** True if a touch is the hand that is writing. */
   resting(e) {
     const since = performance.now() - this.lastPen;
-    return !!this.act || since < 350 || (since < 1000 && Math.max(e.width, e.height) > PALM);
+    return writing() || since < 350 || (since < 1000 && Math.max(e.width, e.height) > PALM);
   }
   fingerDown(e) {
     // Touches that start while the Pencil is writing, or just after, are the hand

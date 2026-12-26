@@ -66,6 +66,7 @@ export const HIGHLIGHT_ALPHA = 0.38;
 const grains = new Map();
 export function inkStyle(ctx, { c, pencil }) {
   if (!pencil) return c;
+  if (ctx.shade) c = ctx.shade(c); // dark pages
   if (!grains.has(c)) {
     const n = 256, tile = document.createElement('canvas'), t = tile.getContext('2d');
     tile.width = tile.height = n;

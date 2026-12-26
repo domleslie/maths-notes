@@ -1,5 +1,6 @@
 // Pictures and PDF pages, turned into bitmaps the canvas can draw at once.
 import { getFile } from './store.js';
+import { night, darken } from './dark.js';
 
 const pictures = new Map(); // file id → { img } once loaded
 const docs = new Map();     // file id → promise of a PDF document
@@ -89,7 +90,9 @@ async function work() {
     const { key, pdf, width } = queue.pop();
     if (sheets.get(key)?.width >= width * 0.99 || sheets.get(key)?.failed) continue;
     try {
-      const canvas = await renderPdf(pdf, width);
+      const canvas = await renderPdf(pdf, width), dark = night.on;
+      if (dark) darken(canvas);
+      if (dark !== night.on) { release(canvas); ask(key, pdf, width); continue; } // switched meanwhile
       release(sheets.get(key)?.canvas);
       sheets.set(key, { canvas, width, used: performance.now() });
       trim();
@@ -110,9 +113,13 @@ function trim() {
     if (total > budget && i > 1) { release(s.canvas); sheets.delete(k); }
   });
 }
-export function forgetAll() {
+/** Forget drawn PDF pages, so that they are drawn afresh. */
+export function forgetSheets() {
   for (const s of sheets.values()) release(s.canvas);
-  sheets.clear(); queue.length = 0; pictures.clear();
+  sheets.clear(); queue.length = 0;
+}
+export function forgetAll() {
+  forgetSheets(); pictures.clear();
   for (const d of docs.values()) d.then(p => p.loadingTask.destroy(), () => {});
   docs.clear();
 }

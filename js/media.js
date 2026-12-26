@@ -16,7 +16,7 @@ export class Media {
   place(item, w, h) {
     const s = this.s, i = s.current ?? 0, p = s.pages[i], k = Math.min(1, (p.w - 40) / w, (p.h - 40) / h);
     w *= k; h *= k;
-    const [cx, cy] = s.toPage(i, s.W / 2, (s.H + s.inset) / 2);
+    const [cx, cy] = s.toPage(i, ...s.middle);
     const it = { id: uid(), ...item, x: Math.max(20, Math.min(p.w - w - 20, cx - w / 2)), y: Math.max(20, Math.min(p.h - h - 20, cy - h / 2)), w, h };
     s.addItem(i, it); s.redraw();
     s.opts.tool = 'lasso'; // so it can be moved straight away

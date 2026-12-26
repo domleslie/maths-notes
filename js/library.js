@@ -46,7 +46,7 @@ export async function purge() {
   for (const l of await store.allLessons()) if (l.deleted && Date.now() - l.deleted > KEEP * DAY) await store.dropLesson(l.id);
 }
 
-/** hooks: { remind(), open(lesson), create(lesson, pages), current(), closed(id), paper(), found(pageId, boxes) } */
+/** hooks: { remind(), open(lesson), create(lesson, pages), current(id): the lesson if it is open, closed(id), paper(), found(pageId, boxes) } */
 export class Library {
   constructor(hooks) { this.hooks = hooks; this.cls = localStorage.getItem('class'); this.query = ''; }
 
@@ -215,7 +215,7 @@ export class Library {
       go.disabled = true;
       try {
         if (lesson) {
-          const open = this.hooks.current(), target = open?.id === lesson.id ? open : lesson;
+          const target = this.hooks.current(lesson.id) ?? lesson;
           Object.assign(target, value(), { updated: Date.now() });
           await store.putLesson(target);
           close(); this.show();
@@ -230,7 +230,7 @@ export class Library {
       } catch (e) { toast(e.message || 'That did not work.', 5000); go.disabled = false; go.textContent = lesson ? 'Save' : 'Create'; }
     } });
     const remove = lesson && make('button', { className: 'danger', textContent: lesson.template ? 'Delete template' : 'Delete lesson', tap: async () => {
-      const open = this.hooks.current(), target = open?.id === lesson.id ? open : lesson;
+      const target = this.hooks.current(lesson.id) ?? lesson;
       target.deleted = Date.now();
       await store.putLesson(target); this.hooks.closed(lesson.id);
       close(); toast(`Moved to Recently deleted, for ${KEEP} days.`); this.show();

@@ -14,6 +14,8 @@ Handwriting app for iPad and Apple Pencil. Plain HTML, CSS and JavaScript with n
 - `js/assets.js`: pictures and PDF pages as bitmaps
 - `js/export.js`, `js/backup.js`: PDF for sharing, backup file
 - `js/overview.js`: all pages as small pictures
+- `js/zoomwin.js`: the zoom window
+- `js/dark.js`: dark pages
 - `js/copies.js`: copy and paste, copies of lessons
 - `js/templates.js`: ready-made page sets
 - `js/dock.js`: the movable bar with the pens
