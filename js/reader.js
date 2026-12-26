@@ -4,7 +4,7 @@ import { getPages, getWords, lessons, putWords } from './store.js';
 import { pagePrint } from './export.js';
 import { parseFormula } from './formula.js';
 
-const STORE = 'recogniser-3'; // change when anything in js/recognise/ changes, and READER in sw.js with it
+const STORE = 'recogniser-4'; // change when anything in js/recognise/ changes, and READER in sw.js with it
 const READ = 2; // raise to have every lesson looked at again for search
 const home = new URL('./recognise/', import.meta.url);
 let lib;

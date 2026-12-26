@@ -36,7 +36,7 @@ export async function recogniseMaths(items, parseFormula) {
 /** Puts readings that make sense as a graph ahead of slightly likelier ones that do not. */
 export function rank(beams, parseFormula) {
   const seen = new Map();
-  for (const { tokens, p } of beams) {
+  for (const { tokens, p } of [...beams, ...beams.slice(0, 3).flatMap(curlyX)]) {
     const r = readingOf(tokens, parseFormula);
     if (!r) continue;
     const key = r.text || r.latex, old = seen.get(key);
@@ -49,6 +49,13 @@ export function rank(beams, parseFormula) {
   function weight(r) { return r.confidence * (r.plottable && r.confidence > lead * 0.02 ? (r.sliders?.length ? 10 : 30) : 1); }
   const [best, ...rest] = list;
   return { ...(best ?? { text: '', latex: '', confidence: 0, plottable: false }), candidates: rest.filter(r => r.confidence > lead * 0.002).slice(0, 4) };
+}
+
+/** A curly x is easily read as "-c". Offer the x, and prefer it when a function has no other x. */
+function curlyX({ tokens, p }) {
+  const out = [], graph = /^(y|[fgh]\()/.test(tokens.join(''));
+  for (const t of tokens) if (t === 'c' && out.at(-1) === '-') out[out.length - 1] = 'x'; else out.push(t);
+  return out.length === tokens.length ? [] : [{ tokens: out, p: p * (graph && !tokens.includes('x') ? 1 : 0.03) }];
 }
 
 /** Files to keep for offline use, relative to this module. */
