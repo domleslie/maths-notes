@@ -14,31 +14,36 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header id="bar" role="toolbar" aria-label="Writing tools">
+<header id="bar" role="toolbar" aria-label="Lesson tools">
   <div class="bar-row">
-  <div class="group"><button id="home" aria-label="All lessons"></button></div>
-  <div class="group" id="tools"></div>
-  <div class="group" id="colours"></div>
-  <div class="group" id="sizes"></div>
-  <div class="group end">
-    <button id="undo" aria-label="Undo"></button>
-    <button id="redo" aria-label="Redo"></button>
-    <button id="add" aria-haspopup="true" aria-label="Add to the page"></button>
-    <button id="page" class="text" aria-haspopup="true" aria-label="Pages"></button>
-    <button id="share" aria-label="Share to OneNote"></button>
-    <button id="more" aria-haspopup="true" aria-label="Settings"></button>
-  </div>
-  </div>
-  <div class="row2">
-    <div id="favs"></div>
-    <div id="view">
-      <button id="paper" aria-haspopup="true"></button>
+    <div class="group">
+      <button id="home" aria-label="All lessons"></button>
+      <button id="undo" aria-label="Undo"></button>
+      <button id="redo" aria-label="Redo"></button>
+    </div>
+    <div class="group end">
+      <button id="page" class="text" aria-haspopup="true" aria-label="Pages"></button>
+      <button id="paper" class="text" aria-haspopup="true" aria-label="Paper"></button>
+    </div>
+    <div class="group" id="zoom">
       <button id="zoomout" aria-label="Zoom out">−</button>
-      <button id="zoomfit" aria-label="Fit the page to the screen">100%</button>
+      <button id="zoomfit" class="text" aria-label="Fit the page to the screen">100%</button>
       <button id="zoomin" aria-label="Zoom in">+</button>
+    </div>
+    <div class="group">
+      <button id="add" aria-haspopup="true" aria-label="Add to the page"></button>
+      <button id="share" aria-label="Share to OneNote"></button>
+      <button id="more" aria-haspopup="true" aria-label="Settings"></button>
     </div>
   </div>
 </header>
+<div id="pens" role="toolbar" aria-label="Pens and tools">
+  <button id="grip" aria-label="Move this bar"></button>
+  <div class="group" id="tools"></div>
+  <div class="group" id="colours"></div>
+  <div class="group" id="sizes"></div>
+  <div class="group" id="favs"></div>
+</div>
 <button id="untuck" aria-label="Show the toolbar" hidden></button>
 <main id="stage">
   <canvas id="base"></canvas>

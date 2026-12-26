@@ -60,6 +60,7 @@ export class Surface {
     this.lastPen = -1e9;
     this.penSeen = false;
     this.inset = 56;       // height covered by the toolbar
+    this.pad = [0, 0];     // width covered at the left and right
     this.bind();
     this.resize(true);
   }
@@ -145,7 +146,7 @@ export class Surface {
     this.fit();
     if (mid) { this.view.y = this.inset - mid[1] * this.view.s; this.clampView(); this.redraw(); }
   }
-  fitScale() { return (this.W - EDGE * 2) / this.docW; }
+  fitScale() { return (this.W - this.pad[0] - this.pad[1] - EDGE * 2) / this.docW; }
   /** How far in the page is, where 1 fits the width. */
   get zoom() { return this.view.s / Math.min(this.fitScale(), 2); }
   fit() {
@@ -155,7 +156,7 @@ export class Surface {
     this.goTo(Math.min(at, this.pages.length - 1));
   }
   goTo(i) { this.stopGlide(); this.view.y = this.inset + EDGE - this.tops[i] * this.view.s; this.clampView(); this.redraw(); }
-  zoomTo(s, cx = this.W / 2, cy = (this.H + this.inset) / 2) {
+  zoomTo(s, cx = (this.W + this.pad[0] - this.pad[1]) / 2, cy = (this.H + this.inset) / 2) {
     s = Math.max(Math.min(0.4, this.fitScale()), Math.min(8, s));
     const [dx, dy] = this.toDoc(cx, cy);
     this.view = { s, x: cx - dx * s, y: cy - dy * s };
@@ -166,7 +167,8 @@ export class Surface {
     v.s = Math.max(Math.min(0.4, this.fitScale()), Math.min(8, v.s));
     this.tools.draw();
     const w = this.docW * v.s, h = this.docH * v.s;
-    v.x = w + EDGE * 2 <= this.W ? (this.W - w) / 2 : Math.min(EDGE, Math.max(this.W - w - EDGE, v.x));
+    const [l, r] = this.pad, free = this.W - l - r;
+    v.x = w + EDGE * 2 <= free ? l + (free - w) / 2 : Math.min(l + EDGE, Math.max(this.W - r - w - EDGE, v.x));
     const top = this.inset + EDGE;
     v.y = Math.min(top, Math.max(Math.min(top, this.H * 0.6 - h), v.y));
     const mid = this.toDoc(0, (this.H + this.inset) / 2)[1];
@@ -815,11 +817,15 @@ export class Surface {
 
   // ---------- fingers: scroll, zoom ----------
 
+  /** True if a touch is the hand that is writing. */
+  resting(e) {
+    const since = performance.now() - this.lastPen;
+    return !!this.act || since < 350 || (since < 1000 && Math.max(e.width, e.height) > PALM);
+  }
   fingerDown(e) {
     // Touches that start while the Pencil is writing, or just after, are the hand
     // resting on the glass. They stay ignored until they lift.
-    const since = performance.now() - this.lastPen, wide = Math.round(Math.max(e.width, e.height));
-    const resting = this.act || since < 350 || (since < 1000 && wide > PALM);
+    const resting = this.resting(e), wide = Math.round(Math.max(e.width, e.height));
     this.touchNote = `${wide} wide, ${resting ? 'ignored as a hand' : `finger ${Math.min(2, this.fingers.size + 1)}`}`;
     const part = !this.act && this.tools.grabs(e.clientX, e.clientY, true);
     if (part) { this.host.setPointerCapture?.(e.pointerId); this.tools.start(e.pointerId, e.clientX, e.clientY, part); return; }

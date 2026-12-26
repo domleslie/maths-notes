@@ -1,4 +1,5 @@
 import { Surface } from './canvas.js';
+import { Dock, PLACES } from './dock.js';
 import { PAPERS, paperPicker } from './paper.js';
 import { uid, transformed, unionBox } from './geometry.js';
 import { drawItem } from './items.js';
@@ -16,7 +17,7 @@ import { parseEquation, typedForm, equationSize, drawEquation } from './equation
 import { Indexer, keepOffline, prepare, readMaths } from './reader.js';
 import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
 
-const VERSION = 6; // the same number as CACHE in sw.js
+const VERSION = 7; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -35,7 +36,7 @@ const opts = {
   tool: 'pen', penColour: COLOURS[0], penSize: 2.3, hlColour: HL_COLOURS[0], hlSize: 18, eraserSize: 34,
   eraseWhole: false, shape: 'auto', dash: false, graph: 'four',
   pen: 'pen', colours: COLOURS, hlColours: HL_COLOURS, sizes: SIZES,
-  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, shareAs: 'pdf',
+  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, dock: 'top', dockAt: null, shareAs: 'pdf',
   favs: [
     { tool: 'pen', pen: 'pen', c: '#1b2430', size: 2.3 }, { tool: 'pen', pen: 'pen', c: '#1d5fd1', size: 2.3 },
     { tool: 'pen', pen: 'pen', c: '#cf2f2f', size: 2.3 }, { tool: 'pen', pen: 'pencil', c: '#1b2430', size: 2.3 },
@@ -69,7 +70,19 @@ surface = new Surface($('stage'), opts, {
 assets.ready = () => surface.later();
 assets.idle = () => surface.idle;
 assets.failed = () => toast('A page of the PDF could not be drawn.');
-const measureBar = () => { surface.inset = $('bar').offsetHeight; surface.fit(); };
+let dock, room = '';
+/** Fit the page into the space the bars leave. */
+function measureBar() {
+  if (!dock || dock.moving) return;
+  const bar = $('bar').offsetHeight, t = dock.takes(), css = document.documentElement.style;
+  css.setProperty('--bar', bar + 'px'); css.setProperty('--inset', bar + t.top + 'px'); css.setProperty('--foot', t.bottom + 'px'); css.setProperty('--rim', t.right + 'px');
+  const key = [bar + t.top, t.left, t.right].join();
+  if (key === room) return;
+  room = key;
+  surface.inset = bar + t.top; surface.pad = [t.left, t.right]; surface.fit();
+}
+/** The part of the screen no bar covers. */
+const clear = () => { const t = dock.takes(); return { x0: t.left, y0: surface.inset, x1: innerWidth - t.right, y1: innerHeight - t.bottom }; };
 
 // ---------- lessons ----------
 
@@ -138,7 +151,15 @@ press($('home'), showLibrary);
 press($('add'), () => togglePop('add', $('add')));
 press($('untuck'), () => tuck(false));
 $('share').addEventListener('click', openShare);
-function tuck(on) { closePop(); $('bar').hidden = on; $('untuck').hidden = !on; measureBar(); }
+function tuck(on) { closePop(); $('bar').hidden = $('pens').hidden = on; $('untuck').hidden = !on; measureBar(); }
+$('grip').innerHTML = icon('grip');
+dock = new Dock({
+  place: opts.dock, at: opts.dockAt,
+  moved: (place, at) => { opts.dockAt = at; set('dock', place); measureBar(); },
+  busy: e => e.pointerType === 'touch' && surface.resting(e),
+  tap: () => togglePop('dock', $('grip')),
+});
+$('grip').addEventListener('pointermove', () => dock.moving && closePop());
 press($('undo'), () => { closePop(); surface.undo(); });
 press($('redo'), () => { closePop(); surface.redo(); });
 press($('page'), () => togglePop('page', $('page')));
@@ -156,8 +177,7 @@ function drawFavs() {
   if (key === favKey) return;
   favKey = key;
   const box = $('favs');
-  $('bar').querySelector('.row2').hidden = !opts.favBar;
-  if (opts.favBar) $('view').prepend($('page')); else $('share').before($('page'));
+  box.hidden = !opts.favBar;
   const now = opts.tool === 'hl' ? { tool: 'hl', c: opts.hlColour, size: opts.hlSize } : { tool: 'pen', pen: opts.pen, c: opts.penColour, size: opts.penSize };
   box.replaceChildren(...opts.favs.map((f, i) => {
     const w = f.tool === 'hl' ? 11 : Math.min(9, 1 + f.size * 1.3);
@@ -218,9 +238,13 @@ function openPop(key, anchor, fill) {
   const pop = $('pop');
   pop.replaceChildren(...fill()); pop.hidden = false; pop.scrollTop = 0;
   const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
-  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
-  const top = anchor.closest('#bar') ? $('bar').offsetHeight + 8 : r.top;
-  pop.style.top = Math.max($('bar').offsetHeight + 8, Math.min(innerHeight - h - 8, top)) + 'px';
+  const a = clear(), pens = anchor.closest('#pens') && $('pens').getBoundingClientRect(), at = dock.place;
+  let x = r.left + r.width / 2 - w / 2, y = anchor.closest('#bar') ? $('bar').offsetHeight + 8 : r.top;
+  if (pens && (at === 'left' || at === 'right')) x = at === 'left' ? a.x0 + 8 : a.x1 - w - 8;
+  else if (pens && at !== 'bottom') y = pens.bottom + h + 16 < innerHeight || pens.top < h + a.y0 ? pens.bottom + 8 : pens.top - h - 8;
+  else if (pens) y = a.y1 - h - 8;
+  pop.style.left = Math.max(a.x0 + 8, Math.min(a.x1 - w - 8, x)) + 'px';
+  pop.style.top = Math.max((anchor.closest('#bar') ? $('bar').offsetHeight : a.y0) + 8, Math.min(a.y1 - h - 8, y)) + 'px';
 }
 function togglePop(key, anchor) { const was = popFor === key; closePop(); if (!was) openPop(key, anchor, PANELS[key]); }
 function closePop() { if (popFor) { document.activeElement?.blur?.(); popFor = null; $('pop').hidden = true; } }
@@ -253,6 +277,11 @@ function swapColour(c) {
 const tiles = list => make('div', { className: 'tiles' }, ...list.map(([k, name, fn]) =>
   make('button', { tap: () => { closePop(); fn(); } }, make('span', { html: icon(k) }), name)));
 const PANELS = {
+  dock: () => [
+    heading('Where the pens go'),
+    ...PLACES.map(([k, name]) => row(name, () => { closePop(); dock.put(k, true); }, { on: dock.place === k })),
+    make('p', { className: 'tip', textContent: 'You can also drag the dots to any edge, or leave the bar floating.' }),
+  ],
   add: () => [
     heading('Put on the page'),
     tiles([
@@ -338,7 +367,8 @@ const PANELS = {
   },
   more: () => [
     row('Hide the toolbar', () => tuck(true), { icon: 'tuck', small: 'So the class sees only the page' }),
-    toggle('Second row', 'favBar', 'Favourite pens, paper and zoom'),
+    row('Where the pens go', () => openPop('dock', $('more'), PANELS.dock), { small: PLACES.find(q => q[0] === dock.place)[1] }),
+    toggle('Favourite pens', 'favBar'),
     make('hr'),
     heading('Pressure'),
     segments([[0, 'Off'], [0.6, 'Light'], [1, 'Strong']], opts.pressure, v => set('pressure', v)),
@@ -675,16 +705,16 @@ function offerRing(r) {
   clearTimeout(ringTimer); ringTimer = setTimeout(hideRing, 6000);
 }
 function hideRing() { $('ring').hidden = true; }
-for (const id of ['stage', 'bar']) $(id).addEventListener('pointerdown', hideRing, true);
+for (const id of ['stage', 'bar', 'pens']) $(id).addEventListener('pointerdown', hideRing, true);
 /** Above a box on the screen, or below it if there is no room. */
 function placeBeside(el, b) {
-  const min = $('bar').offsetHeight + 8, above = b.y0 - el.offsetHeight - 10;
-  el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, (b.x0 + b.x1 - el.offsetWidth) / 2)) + 'px';
-  el.style.top = Math.max(min, Math.min(innerHeight - el.offsetHeight - 8, above > min ? above : b.y1 + 16)) + 'px';
+  const a = clear(), min = a.y0 + 8, above = b.y0 - el.offsetHeight - 10;
+  el.style.left = Math.max(a.x0 + 8, Math.min(a.x1 - el.offsetWidth - 8, (b.x0 + b.x1 - el.offsetWidth) / 2)) + 'px';
+  el.style.top = Math.max(min, Math.min(a.y1 - el.offsetHeight - 8, above > min ? above : b.y1 + 16)) + 'px';
 }
 
 function placeFloats() {
-  $('page').textContent = `${opts.favBar ? 'Page ' : ''}${(surface.current ?? 0) + 1} / ${surface.pages.length}${opts.favBar ? ' ▾' : ''}`;
+  $('page').textContent = `Page ${(surface.current ?? 0) + 1} / ${surface.pages.length} ▾`;
   $('zoomfit').textContent = `${Math.round(surface.zoom * 100)}%`;
   if (surface.sel && !$('strip').hidden) {
     placeBeside($('strip'), surface.selScreenBox());
@@ -743,7 +773,7 @@ addEventListener('keydown', e => {
 // ---------- start ----------
 
 drawFavs(); drawBar(); showStats();
-new ResizeObserver(measureBar).observe($('bar'));
+for (const id of ['bar', 'pens']) new ResizeObserver(measureBar).observe($(id));
 navigator.storage?.persist?.();
 try {
   // Pages from the first test version become a lesson of their own.
@@ -755,7 +785,7 @@ try {
   const last = (await lessons()).find(l => l.id === localStorage.getItem('lesson'));
   if (last) await library.open(last); else await library.show();
 } catch { toast('The saved lessons could not be opened.', 8000); }
-if (location.hash === '#debug') Object.assign(window, { opts, surface, keeper, library, media, instruments });
+if (location.hash === '#debug') Object.assign(window, { opts, surface, keeper, library, media, instruments, dock });
 if ('serviceWorker' in navigator) {
   const had = navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch(() => {});
