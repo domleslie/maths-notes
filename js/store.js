@@ -1,5 +1,6 @@
 // Everything saved on the device (IndexedDB).
-//   lessons: { id, cls, topic, title, date, made, updated, order:[page ids], shared:{page id: print}, recordings:[…], words }
+//   lessons: { id, cls, topic, title, date, made, updated, order:[page ids], shared:{page id: print}, recordings:[…],
+//              deleted: time, if thrown away; template: true, if it is one }
 //   pages:   'lesson id/page id' → page
 //   words:   'lesson id/page id' → { print, index } for searching handwriting
 //   files:   { id, lesson, type, name, data: ArrayBuffer } (PDFs, photos, video, sound)
@@ -31,11 +32,16 @@ async function run(stores, mode, action) {
 }
 const under = id => IDBKeyRange.bound(id + '/', id + '0'); // every page key of one lesson
 
-export const lessons = () => run('lessons', 'readonly', s => s.getAll());
+/** Every lesson, with templates and recently deleted ones. */
+export const allLessons = () => run('lessons', 'readonly', s => s.getAll());
+export const lessons = async () => (await allLessons()).filter(l => !l.deleted && !l.template);
 export const putLesson = l => run('lessons', 'readwrite', s => s.put(l));
 export const getFile = id => run('files', 'readonly', s => s.get(id));
 export const putFile = f => run('files', 'readwrite', s => s.put(f));
-export const stamps = () => run('stamps', 'readonly', s => s.getAll());
+// The last thing copied is kept with the stamps, under a name of its own.
+export const stamps = async () => (await run('stamps', 'readonly', s => s.getAll())).filter(s => s.id !== 'clip');
+export const getClip = async () => (await run('stamps', 'readonly', s => s.get('clip')))?.what;
+export const putClip = what => run('stamps', 'readwrite', t => t.put({ id: 'clip', what }));
 export const putStamp = s => run('stamps', 'readwrite', t => t.put(s));
 export const dropStamp = id => run('stamps', 'readwrite', t => t.delete(id));
 

@@ -106,6 +106,12 @@ export class Surface {
     const p = [...this.pages]; p.splice(at, 0, ...pages);
     this.select(null); this.commit(p); this.goTo(at);
   }
+  /** The same pages in another order, or fewer or more of them. */
+  arrange(pages) {
+    const at = this.pages[this.current ?? 0]?.id;
+    this.select(null); this.commit(pages);
+    this.goTo(Math.max(0, pages.findIndex(p => p.id === at)));
+  }
   insertPage(at, paper) { this.insertPages(at, [newPage(paper)]); }
   removePage(i) {
     if (this.pages.length === 1) return;
@@ -738,14 +744,16 @@ export class Surface {
   }
   lassoEnd(act) {
     const items = this.pages[act.page].items, [x, y] = act.from;
+    const tapped = strokeSpan(act.poly.flatMap(p => [...p, 0])) * this.view.s < 12;
     let hits;
-    if (strokeSpan(act.poly.flatMap(p => [...p, 0])) * this.view.s < 12) {
+    if (tapped) {
       // A tap picks the single thing under it, ink before graphs.
       const back = [...items].reverse();
       const one = back.find(it => it.t === 's' && strokeHit(it, x, y, 8 / this.view.s))
         ?? back.find(it => { const b = boxOf(it); return it.t !== 's' && x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1; });
       hits = one ? [one] : [];
     } else hits = items.filter(it => lassoHits(it, act.poly));
+    if (tapped && !hits.length) this.on.blank?.(act.page, act.from);
     this.select(hits.length ? { page: this.pages[act.page].id, ids: new Set(hits.map(h => h.id)) } : null);
   }
   grabSelection(act, [x, y]) {

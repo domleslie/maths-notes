@@ -20,10 +20,10 @@ export async function restoreBackup(blob) {
   if (new TextDecoder().decode(start.slice(0, 4)) !== 'MNB1') throw new Error('This is not a Maths Notes backup.');
   const n = new Uint32Array(start.slice(4))[0];
   const list = JSON.parse(await blob.slice(8, 8 + n).text());
-  const here = new Map((await store.lessons()).map(l => [l.id, l]));
+  const here = new Map((await store.allLessons()).map(l => [l.id, l]));
   let at = 8 + n, added = 0, kept = 0;
   for (const { lesson, pages, files, words } of list.lessons) {
-    const skip = here.has(lesson.id) && here.get(lesson.id).updated >= lesson.updated;
+    const skip = here.has(lesson.id) && !here.get(lesson.id).deleted && here.get(lesson.id).updated >= lesson.updated;
     for (const { size, ...f } of files) {
       if (!skip) {
         const data = await blob.slice(at, at + size).arrayBuffer();

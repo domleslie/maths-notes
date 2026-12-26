@@ -233,3 +233,31 @@ textarea { position: fixed; z-index: 4; margin: 0; padding: 0; border: 0; outlin
 .act button { padding: 0 13px; }
 .mark { position: absolute; border-radius: 6px; background: rgba(255,214,10,.4); pointer-events: none; }
 .card .hit { color: var(--accent); }
+
+.remind { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; padding: 10px 10px 10px 16px; border-radius: 12px; background: #fff4d6; }
+.remind p { flex: 1; margin: 0; }
+.note { margin: 0 0 12px; color: var(--quiet); font-size: 14px; }
+.card .pair { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+.card .pair button { min-height: 40px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+.chips.from { margin: 0; }
+.chips button[aria-pressed=true] { background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+#overview { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #eef1f4; padding-top: env(safe-area-inset-top); }
+#overview header { display: flex; align-items: center; gap: 8px; padding: 10px 18px; }
+#overview h1 { flex: 1; margin: 0; font-size: 20px; }
+#overview .danger { color: #b42318; }
+#overview .grid { flex: 1; min-height: 0; overflow: auto; touch-action: pan-y; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; align-content: start; padding: 10px 18px 60px; }
+.sheetlet { position: relative; min-width: 0; }
+.sheetlet .pic { display: block; width: 100%; background: #fff; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px #cdd4da; }
+.sheetlet .pic img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.sheetlet.now .pic { box-shadow: 0 0 0 2.5px var(--accent); }
+.sheetlet .pic[aria-pressed=true] { box-shadow: 0 0 0 4px var(--accent); }
+.sheetlet .pic[aria-pressed=true]::after { content: '✓'; position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; line-height: 28px; border-radius: 50%; background: var(--accent); color: #fff; }
+.sheetlet .under { display: flex; align-items: center; }
+.sheetlet .handle { flex: 1; display: flex; align-items: center; gap: 6px; height: 44px; color: var(--quiet); touch-action: none; cursor: grab; }
+.sheetlet .handle svg, .sheetlet .star svg { display: block; width: 22px; height: 22px; }
+.sheetlet .star { width: 44px; height: 44px; display: grid; place-items: center; color: var(--quiet); }
+.sheetlet .star[aria-pressed=true] { color: var(--accent); }
+.sheetlet small { display: block; margin-top: -4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheetlet.held { z-index: 2; opacity: .92; }
+#strip { max-width: calc(100% - 16px); flex-wrap: wrap; }

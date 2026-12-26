@@ -1,23 +1,25 @@
 import { Surface } from './canvas.js';
 import { Dock, PLACES } from './dock.js';
+import { Overview } from './overview.js';
+import { clip } from './copies.js';
 import { PAPERS, paperPicker } from './paper.js';
 import { uid, transformed, unionBox } from './geometry.js';
 import { drawItem } from './items.js';
 import { PRESETS, placeGraph } from './graph.js';
 import { CHARTS } from './charts.js';
 import { parseFormula } from './formula.js';
-import { lessons, putLesson, stamps, putStamp, dropStamp, takeOldPages, forgetOldPages } from './store.js';
+import { allLessons, putLesson, stamps, putStamp, dropStamp, takeOldPages, forgetOldPages } from './store.js';
 import { $, make, press, toast, icon } from './ui.js';
 import { Instruments } from './instruments.js';
 import { Keeper, newLesson } from './lessons.js';
-import { Library, sendFiles, sheet, pickFile, pdfPages } from './library.js';
+import { Library, purge, sendFiles, sheet, pickFile, pdfPages } from './library.js';
 import { Media, mmss, timer } from './media.js';
 import { events as assets, forgetAll } from './assets.js';
 import { parseEquation, typedForm, equationSize, drawEquation } from './equation.js';
 import { Indexer, keepOffline, prepare, readMaths } from './reader.js';
 import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
 
-const VERSION = 7; // the same number as CACHE in sw.js
+const VERSION = 8; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -36,7 +38,7 @@ const opts = {
   tool: 'pen', penColour: COLOURS[0], penSize: 2.3, hlColour: HL_COLOURS[0], hlSize: 18, eraserSize: 34,
   eraseWhole: false, shape: 'auto', dash: false, graph: 'four',
   pen: 'pen', colours: COLOURS, hlColours: HL_COLOURS, sizes: SIZES,
-  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, dock: 'top', dockAt: null, shareAs: 'pdf',
+  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, remind: 7, dock: 'top', dockAt: null, shareAs: 'pdf',
   favs: [
     { tool: 'pen', pen: 'pen', c: '#1b2430', size: 2.3 }, { tool: 'pen', pen: 'pen', c: '#1d5fd1', size: 2.3 },
     { tool: 'pen', pen: 'pen', c: '#cf2f2f', size: 2.3 }, { tool: 'pen', pen: 'pencil', c: '#1b2430', size: 2.3 },
@@ -59,6 +61,7 @@ surface = new Surface($('stage'), opts, {
     drawStrip();
   },
   ring: r => offerRing(r),
+  blank: (i, at) => offerPaste(i, at),
   placed: (page, g) => { $('toast').hidden = true; set('tool', 'pen'); surface.select({ page, ids: new Set([g.id]) }); if (!g.line) openGraphPanel(g.id); },
   stats: (e, n) => opts.stats && countSample(e, n),
   hint: () => toast('Write with the Apple Pencil. Use fingers to scroll and zoom.'),
@@ -100,7 +103,7 @@ const library = new Library({
   create: (l, pages) => keeper.create(l, pages),
   current: lesson,
   closed: id => { if (lesson()?.id === id) { keeper.lesson = null; keeper.dirty = false; localStorage.removeItem('lesson'); } },
-  paper: () => opts.paper,
+  paper: () => opts.paper, remind: () => opts.remind,
   found: (pageId, boxes) => {
     const i = surface.pages.findIndex(p => p.id === pageId);
     if (i < 0) return;
@@ -114,6 +117,7 @@ const library = new Library({
     $('stage').addEventListener('pointerdown', clear, true); setTimeout(clear, 3000);
   },
 });
+const overview = new Overview({ surface, lesson });
 new Indexer(surface, lesson, () => library.wordsChanged());
 async function showLibrary() {
   closePop(); surface.select(null); media.stopAll();
@@ -123,7 +127,7 @@ async function showLibrary() {
       const c = await flatten(surface.pages[0], 300);
       l.thumb = c.toDataURL('image/jpeg', 0.7); keeper.dirty = true;
     } catch { /* the list shows a blank card instead */ }
-    l.typed = surface.pages.flatMap(p => p.items).filter(it => it.t === 'x' || it.t === 'e').map(it => it.text ?? it.src).join(' ').slice(0, 4000);
+    l.typed = [...surface.pages.flatMap(p => p.items).filter(it => it.t === 'x' || it.t === 'e').map(it => it.text ?? it.src), ...surface.pages.map(p => p.mark ?? '')].join(' ').slice(0, 4000);
     await keeper.save(true);
   }
   library.show();
@@ -285,6 +289,7 @@ const PANELS = {
   add: () => [
     heading('Put on the page'),
     tiles([
+      ...(clip.now ? [['paste', 'Paste', () => paste()]] : []),
       ['text', 'Text', () => media.text()], ['equation', 'Equation', () => equationPanel()], ['photo', 'Photo', () => media.photo()], ['pdf', 'PDF', addPdf],
       ['video', 'Video', () => media.video()], ['youtube', 'YouTube', () => media.youtube()], ['stamp', 'Stamps', openStamps],
     ]),
@@ -346,6 +351,12 @@ const PANELS = {
     return [
       heading(`Page ${i + 1} of ${surface.pages.length}`),
       make('p', { className: 'tip', textContent: lesson() ? { new: 'Not shared yet', shared: 'Shared', changed: 'Changed since you shared it' }[shareState(lesson(), p)] : '' }),
+      row('See all pages', () => { closePop(); overview.show(); }, { icon: 'pages', small: 'Reorder, copy or delete pages', tap: true }),
+      p.mark
+        ? row('Remove the bookmark', () => { closePop(); surface.updatePage(i, { mark: undefined }); }, { icon: 'marked', small: p.mark })
+        : row('Bookmark this page', () => { closePop(); nameMark(i); }, { icon: 'mark', tap: true }),
+      ...(surface.pages.some(q => q.mark) ? [heading('Bookmarks'), ...surface.pages.flatMap((q, k) => (q.mark ? [row(q.mark, () => { closePop(); surface.goTo(k); }, { small: `Page ${k + 1}` })] : []))] : []),
+      make('hr'),
       row('Add a page before', () => { closePop(); surface.insertPage(i, blankPaper(p)); }),
       row('Add a page after', () => { closePop(); surface.insertPage(i + 1, blankPaper(p)); }),
       make('hr'),
@@ -369,6 +380,9 @@ const PANELS = {
     row('Hide the toolbar', () => tuck(true), { icon: 'tuck', small: 'So the class sees only the page' }),
     row('Where the pens go', () => openPop('dock', $('more'), PANELS.dock), { small: PLACES.find(q => q[0] === dock.place)[1] }),
     toggle('Favourite pens', 'favBar'),
+    make('hr'),
+    heading('Remind me to back up'),
+    segments([[7, 'Weekly'], [14, 'Every 2 weeks'], [0, 'Never']], opts.remind, v => set('remind', v)),
     make('hr'),
     heading('Pressure'),
     segments([[0, 'Off'], [0.6, 'Light'], [1, 'Strong']], opts.pressure, v => set('pressure', v)),
@@ -636,6 +650,45 @@ function addPdf() {
   });
 }
 
+// ---------- bookmarks, copy and paste ----------
+
+function nameMark(i) {
+  const id = surface.pages[i].id, input = make('input', { value: '', placeholder: `Page ${i + 1}`, autocomplete: 'off', 'aria-label': 'Name' });
+  const save = () => {
+    const k = surface.pages.findIndex(p => p.id === id);
+    if (k >= 0) surface.updatePage(k, { mark: input.value.trim() || `Page ${k + 1}` });
+    close();
+  };
+  input.addEventListener('keydown', e => e.key === 'Enter' && save());
+  const close = sheet('Bookmark this page', [make('label', { className: 'line' }, 'Name', input)], [make('button', { className: 'main', textContent: 'Save', tap: save })]);
+  input.focus();
+}
+const copyItems = items => clip.set({ items }).catch(() => {});
+/** Puts what was copied in the middle of what is showing, or at a point on a page. */
+async function paste(i = surface.current ?? 0, at) {
+  if (!clip.now || !lesson()) return;
+  if (clip.now.pages) { overview.show(); await overview.paste(); return; }
+  let items;
+  try { items = await clip.items(lesson().id); } catch { toast('That could not be pasted.'); return; }
+  const p = surface.pages[i];
+  if (!p || !items.length) { toast('That is no longer on this device.'); return; }
+  const b = unionBox(items), w = b.x1 - b.x0, h = b.y1 - b.y0, a = clear();
+  const [cx, cy] = at ?? surface.toPage(i, (a.x0 + a.x1) / 2, (a.y0 + a.y1) / 2);
+  const put = (c, size, max) => Math.max(8, Math.min(Math.max(8, max - size - 8), c - size / 2));
+  items = items.map(it => transformed(it, { dx: put(cx, w, p.w) - b.x0, dy: put(cy, h, p.h) - b.y0 }));
+  surface.commit(surface.withItems(i, [...p.items, ...items]));
+  set('tool', 'lasso'); surface.redraw(); surface.select({ page: p.id, ids: new Set(items.map(it => it.id)) });
+}
+/** The lasso tapped an empty spot: offer to paste there. */
+function offerPaste(i, at) {
+  if (!clip.now?.items) return;
+  const box = $('ring'), [x, y] = at;
+  box.replaceChildren(make('button', { textContent: 'Paste', press: () => { hideRing(); paste(i, at); } }));
+  box.hidden = false;
+  placeBeside(box, surface.screenBox(i, { x0: x, y0: y, x1: x, y1: y }));
+  clearTimeout(ringTimer); ringTimer = setTimeout(hideRing, 5000);
+}
+
 // ---------- stamps ----------
 
 async function saveStamp(items) {
@@ -679,6 +732,7 @@ function drawStrip() {
     ink && make('button', { textContent: 'Make equation', press: () => readSelection('equation') }),
     one?.t === 'e' && make('button', { textContent: 'Edit', press: () => equationPanel(one) }),
     one?.t === 'v' && make('button', { textContent: 'Play', tap: () => media.play(one) }),
+    make('button', { textContent: 'Copy', press: () => { copyItems(chosen); toast('Copied. Paste it from + in any lesson, or tap an empty spot with the lasso.', 4000); } }),
     make('button', { textContent: 'Duplicate', press: () => surface.duplicateSelection() }),
     !chosen.some(it => it.file) && make('button', { textContent: 'Save as stamp', press: () => saveStamp(chosen) }),
     make('button', { textContent: 'Delete', className: 'danger', press: () => { closePop(); surface.deleteSelection(); } }),
@@ -766,6 +820,8 @@ addEventListener('keydown', e => {
   if (e.target.matches?.('input')) return;
   const k = e.key.toLowerCase();
   if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); e.shiftKey ? surface.redo() : surface.undo(); }
+  else if ((e.metaKey || e.ctrlKey) && (k === 'c' || k === 'x') && surface.sel) { copyItems(surface.selected()); if (k === 'x') surface.deleteSelection(); }
+  else if ((e.metaKey || e.ctrlKey) && k === 'v') paste();
   else if ((k === 'backspace' || k === 'delete') && surface.sel) surface.deleteSelection();
   else if (k === 'escape') { closePop(); surface.select(null); }
 });
@@ -782,7 +838,9 @@ try {
     if (old.some(p => p.items.length)) await keeper.create(newLesson({ title: 'First test' }), old);
     await forgetOldPages();
   }
-  const last = (await lessons()).find(l => l.id === localStorage.getItem('lesson'));
+  const last = (await allLessons()).find(l => l.id === localStorage.getItem('lesson') && !l.deleted);
+  await clip.load();
+  purge();
   if (last) await library.open(last); else await library.show();
 } catch { toast('The saved lessons could not be opened.', 8000); }
 if (location.hash === '#debug') Object.assign(window, { opts, surface, keeper, library, media, instruments, dock });
