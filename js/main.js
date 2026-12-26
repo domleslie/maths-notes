@@ -1,0 +1,715 @@
+import { Surface } from './canvas.js';
+import { uid, transformed, unionBox } from './geometry.js';
+import { drawItem } from './items.js';
+import { PRESETS, placeGraph } from './graph.js';
+import { CHARTS } from './charts.js';
+import { parseFormula } from './formula.js';
+import { lessons, putLesson, stamps, putStamp, dropStamp, takeOldPages, forgetOldPages } from './store.js';
+import { $, make, press, toast, icon } from './ui.js';
+import { Instruments } from './instruments.js';
+import { Keeper, newLesson } from './lessons.js';
+import { Library, sendFiles, sheet, pickFile, pdfPages } from './library.js';
+import { Media, mmss, timer } from './media.js';
+import { events as assets, forgetAll } from './assets.js';
+import { parseEquation, typedForm, equationSize, drawEquation } from './equation.js';
+import { Indexer, keepOffline, prepare, readMaths } from './reader.js';
+import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
+
+const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
+const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
+const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
+const HL_COLOURS = ['#ffd60a', '#5de06b', '#4fc3ff', '#ff7ab8', '#ff9f43'];
+const HL_NAMES = ['Yellow', 'Green', 'Blue', 'Pink', 'Orange'];
+const MORE_COLOURS = [
+  '#1b2430', '#5b6876', '#9aa5b1', '#7a4a2a', '#cf2f2f', '#e8590c', '#e0a100', '#1a8a4a',
+  '#0c8599', '#1d5fd1', '#3b2fb8', '#8a3fc0', '#d6336c', '#ff8fa3', '#74c0fc', '#8ce99a',
+];
+const LIMITS = { pen: [0.8, 10], hl: [6, 50], eraser: [10, 120] };
+const SIZES = { pen: [1.5, 2.3, 3.8], hl: [12, 18, 28], eraser: [18, 34, 64] };
+
+// ---------- settings ----------
+
+const opts = {
+  tool: 'pen', penColour: COLOURS[0], penSize: 2.3, hlColour: HL_COLOURS[0], hlSize: 18, eraserSize: 34,
+  eraseWhole: false, shape: 'auto', dash: false, graph: 'four',
+  pen: 'pen', colours: COLOURS, hlColours: HL_COLOURS, sizes: SIZES,
+  pressure: 0.6, predict: true, tidy: true, scribble: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, shareAs: 'pdf',
+  favs: [
+    { tool: 'pen', pen: 'pen', c: '#1b2430', size: 2.3 }, { tool: 'pen', pen: 'pen', c: '#1d5fd1', size: 2.3 },
+    { tool: 'pen', pen: 'pen', c: '#cf2f2f', size: 2.3 }, { tool: 'pen', pen: 'pencil', c: '#1b2430', size: 2.3 },
+    { tool: 'pen', pen: 'dash', c: '#5b6876', size: 2.3 }, { tool: 'hl', c: '#ffd60a', size: 18 },
+  ],
+};
+try { Object.assign(opts, JSON.parse(localStorage.getItem('options'))); } catch { /* first visit */ }
+const set = (k, v) => { opts[k] = v; localStorage.setItem('options', JSON.stringify(opts)); drawBar(); };
+
+// ---------- surface ----------
+
+let surface;
+const instruments = new Instruments($('stage'), () => surface?.view.s ?? 1);
+surface = new Surface($('stage'), opts, {
+  change: () => { keeper.soon(); drawBar(); },
+  view: () => surface && placeFloats(),
+  select: () => surface && drawStrip(),
+  placed: (page, g) => { $('toast').hidden = true; set('tool', 'pen'); surface.select({ page, ids: new Set([g.id]) }); if (!g.line) openGraphPanel(g.id); },
+  stats: (e, n) => opts.stats && countSample(e, n),
+  hint: () => toast('Write with the Apple Pencil. Use fingers to scroll and zoom.'),
+  tap: (i, it) => {
+    if (it.t === 'v') media.play(it);
+    else { surface.preview({ ...it, open: !it.open }); keeper.soon(); }
+  },
+}, instruments);
+assets.ready = () => surface.later();
+assets.idle = () => surface.idle;
+assets.failed = () => toast('A page of the PDF could not be drawn.');
+const measureBar = () => { surface.inset = $('bar').offsetHeight; surface.fit(); };
+
+// ---------- lessons ----------
+
+const keeper = new Keeper(surface, () => toast('This lesson could not be saved. The iPad may be out of space.', 6000));
+const lesson = () => keeper.lesson;
+const media = new Media({
+  surface, lesson, colour: () => opts.penColour,
+  changed: async l => { l.updated = Date.now(); await putLesson(l); },
+});
+const library = new Library({
+  open: async l => {
+    media.stopAll(); forgetAll();
+    await keeper.open(l); localStorage.setItem('lesson', l.id); barKey = ''; drawBar();
+  },
+  create: (l, pages) => keeper.create(l, pages),
+  current: lesson,
+  closed: id => { if (lesson()?.id === id) { keeper.lesson = null; keeper.dirty = false; localStorage.removeItem('lesson'); } },
+  paper: () => opts.paper,
+  found: (pageId, boxes) => {
+    const i = surface.pages.findIndex(p => p.id === pageId);
+    if (i < 0) return;
+    surface.goTo(i);
+    const first = boxes.reduce((a, b) => (b.y0 < a.y0 ? b : a), boxes[0]);
+    if (first) { surface.view.y -= Math.max(0, first.y0 * surface.view.s - surface.H / 3); surface.clampView(); surface.redraw(); }
+    const { s, x, y } = surface.view;
+    const marks = boxes.map(b => make('div', { className: 'mark', style: `left:${x + (surface.left(i) + b.x0) * s - 5}px;top:${y + (surface.tops[i] + b.y0) * s - 5}px;width:${(b.x1 - b.x0) * s + 10}px;height:${(b.y1 - b.y0) * s + 10}px` }));
+    $('stage').append(...marks);
+    const clear = () => { marks.forEach(m => m.remove()); $('stage').removeEventListener('pointerdown', clear, true); };
+    $('stage').addEventListener('pointerdown', clear, true); setTimeout(clear, 3000);
+  },
+});
+new Indexer(surface, lesson, () => library.wordsChanged());
+async function showLibrary() {
+  closePop(); surface.select(null); media.stopAll();
+  const l = lesson();
+  if (l) {
+    try {
+      const c = await flatten(surface.pages[0], 300);
+      l.thumb = c.toDataURL('image/jpeg', 0.7); keeper.dirty = true;
+    } catch { /* the list shows a blank card instead */ }
+    l.typed = surface.pages.flatMap(p => p.items).filter(it => it.t === 'x' || it.t === 'e').map(it => it.text ?? it.src).join(' ').slice(0, 4000);
+    await keeper.save(true);
+  }
+  library.show();
+}
+document.addEventListener('visibilitychange', () => document.hidden && keeper.save(true));
+addEventListener('pagehide', () => keeper.save(true));
+
+// ---------- toolbar ----------
+
+const blankPaper = p => (p.pdf ? opts.paper : p.paper); // a blank page next to a PDF page gets your usual paper
+const TOOLS = [['pen', 'Pen'], ['hl', 'Highlighter'], ['eraser', 'Eraser'], ['lasso', 'Lasso select'], ['shape', 'Lines and shapes'], ['graph', 'Graphs and charts'], ['laser', 'Laser pointer']];
+const toolButtons = TOOLS.map(([k, name]) => make('button', {
+  html: icon(k), title: name, 'aria-label': name, press: () => {
+    const again = opts.tool === k;
+    const wasOpen = popFor === k;
+    closePop(); surface.select(null); set('tool', k);
+    if (k === 'lasso') prepare();
+    if (k === 'shape' || k === 'graph' || ((k === 'eraser' || k === 'pen') && again)) if (!wasOpen) openPop(k, toolButtons[TOOLS.findIndex(t => t[0] === k)], PANELS[k]);
+  },
+}));
+$('tools').append(...toolButtons);
+$('undo').innerHTML = icon('undo'); $('redo').innerHTML = icon('redo'); $('more').innerHTML = icon('more');
+$('home').innerHTML = icon('home'); $('add').innerHTML = icon('plus'); $('share').innerHTML = icon('share'); $('untuck').innerHTML = icon('tuck');
+press($('home'), showLibrary);
+press($('add'), () => togglePop('add', $('add')));
+press($('untuck'), () => tuck(false));
+$('share').addEventListener('click', openShare);
+function tuck(on) { closePop(); $('bar').hidden = on; $('untuck').hidden = !on; measureBar(); }
+press($('undo'), () => { closePop(); surface.undo(); });
+press($('redo'), () => { closePop(); surface.redo(); });
+press($('page'), () => togglePop('page', $('page')));
+press($('more'), () => togglePop('more', $('more')));
+
+let barKey = '', penIcon = 'pen';
+const favOn = f => opts.tool === f.tool && (f.tool === 'hl' ? opts.hlColour === f.c && opts.hlSize === f.size : opts.pen === f.pen && opts.penColour === f.c && opts.penSize === f.size);
+let favKey = '';
+function drawFavs() {
+  const key = JSON.stringify([opts.favBar, opts.favs, opts.favs.map(favOn), opts.tool]);
+  if (key === favKey) return;
+  favKey = key;
+  const box = $('favs');
+  box.hidden = !opts.favBar;
+  const now = opts.tool === 'hl' ? { tool: 'hl', c: opts.hlColour, size: opts.hlSize } : { tool: 'pen', pen: opts.pen, c: opts.penColour, size: opts.penSize };
+  box.replaceChildren(...opts.favs.map((f, i) => {
+    const w = f.tool === 'hl' ? 11 : Math.min(9, 1 + f.size * 1.3);
+    return make('button', {
+      'aria-label': `Favourite ${i + 1}: ${colourName(f.c)} ${f.tool === 'hl' ? 'highlighter' : PEN_LIST.find(p => p[0] === f.pen)[1]}`, 'aria-pressed': favOn(f),
+      html: `<svg viewBox="0 0 40 24" style="color:${f.c}"><path d="M5 16C12 2 17 22 24 12S33 7 35 9" stroke-width="${w}" ${f.pen === 'dash' ? 'stroke-dasharray="6 6"' : f.pen === 'pencil' ? 'opacity=".55" stroke-dasharray="1.500 1.200" stroke-linecap="butt"' : ''} ${f.tool === 'hl' ? 'opacity=".55"' : ''}/></svg>`,
+      press: () => {
+        const on = favOn(f), wasOpen = popFor === 'fav';
+        closePop(); surface.select(null);
+        if (on) { if (!wasOpen) openPop('fav', box.children[i], () => [row('Remove from favourites', () => { closePop(); set('favs', opts.favs.filter(q => q !== f)); }, { cls: 'danger' })]); return; }
+        if (f.tool === 'hl') Object.assign(opts, { hlColour: f.c, hlSize: f.size }); else Object.assign(opts, { pen: f.pen, penColour: f.c, penSize: f.size });
+        set('tool', f.tool);
+      },
+    });
+  }), make('button', {
+    className: 'save', textContent: '+ Save pen', disabled: !['pen', 'hl'].includes(opts.tool) || opts.favs.some(favOn) || opts.favs.length > 11,
+    press: () => set('favs', [...opts.favs, now]),
+  }));
+}
+function drawBar() {
+  TOOLS.forEach(([k], i) => toolButtons[i].setAttribute('aria-pressed', opts.tool === k));
+  if (penIcon !== opts.pen) { penIcon = opts.pen; toolButtons[0].innerHTML = icon(penIcon); }
+  $('undo').disabled = !surface.past.length; $('redo').disabled = !surface.future.length;
+  const hl = opts.tool === 'hl', er = opts.tool === 'eraser', sel = !!surface.sel;
+  const kind = hl ? 'hl' : er ? 'eraser' : 'pen';
+  const colour = hl ? opts.hlColour : opts.penColour, size = opts[kind + 'Size'];
+  const list = hl ? opts.hlColours : opts.colours, sizes = opts.sizes[kind];
+  drawFavs();
+  const key = [opts.tool, colour, size, sel, list, sizes].join();
+  if (key === barKey) return;
+  barKey = key;
+  const plain = opts.tool === 'graph' || opts.tool === 'laser' || opts.tool === 'cover';
+  const inks = !er && (opts.tool !== 'lasso' || sel) && !plain;
+  $('colours').replaceChildren(...(inks ? list.map((c, i) => make('button', {
+    'aria-label': colourName(c), 'aria-pressed': c === colour, press: () => {
+      const again = c === colour && !surface.sel, wasOpen = popFor === 'colour';
+      closePop();
+      if (again) { if (!wasOpen) openPop('colour', $('colours').children[i], PANELS.colour); return; }
+      if (surface.sel) surface.editSelection(it => [['s', 'x', 'e'].includes(it.t) ? { ...it, c } : it]);
+      set(hl ? 'hlColour' : 'penColour', c);
+    },
+  }, make('i', { '--c': c }))) : []));
+  $('sizes').replaceChildren(...(opts.tool !== 'lasso' && !plain ? sizes.map((s, i) => make('button', {
+    'aria-label': ['Thin', 'Medium', 'Thick'][i], 'aria-pressed': s === size, press: () => {
+      const wasOpen = popFor === 'size';
+      closePop();
+      if (s !== size) set(kind + 'Size', s);
+      else if (!wasOpen) openPop('size', $('sizes').children[i], PANELS.size);
+    },
+  }, make('i', { '--h': Math.max(1.5, Math.min(18, er ? s / 5 : hl ? s / 2 : s * 1.7)) + 'px' }))) : []));
+}
+
+// ---------- popovers ----------
+
+let popFor = null;
+function openPop(key, anchor, fill) {
+  popFor = key;
+  const pop = $('pop');
+  pop.replaceChildren(...fill()); pop.hidden = false; pop.scrollTop = 0;
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+  const top = anchor.closest('#bar') ? $('bar').offsetHeight + 8 : r.top;
+  pop.style.top = Math.max($('bar').offsetHeight + 8, Math.min(innerHeight - h - 8, top)) + 'px';
+}
+function togglePop(key, anchor) { const was = popFor === key; closePop(); if (!was) openPop(key, anchor, PANELS[key]); }
+function closePop() { if (popFor) { document.activeElement?.blur?.(); popFor = null; $('pop').hidden = true; } }
+const refill = () => { const s = $('pop').scrollTop; $('pop').replaceChildren(...PANELS[popFor]()); $('pop').scrollTop = s; };
+$('stage').addEventListener('pointerdown', closePop, true);
+
+const heading = s => make('h2', { textContent: s });
+const row = (name, fn, o = {}) => make('button', { className: 'row ' + (o.cls ?? ''), [o.tap ? 'tap' : 'press']: fn, disabled: !!o.off, ...(o.on !== undefined && { 'aria-pressed': o.on }) },
+  o.icon ? make('span', { html: icon(o.icon), style: 'flex:none;display:flex' }) : null, make('span', {}, name, o.small ? make('small', { textContent: o.small }) : null));
+const toggle = (name, k, small) => make('button', {
+  className: 'row switch', role: 'switch', 'aria-checked': !!opts[k], press: () => { set(k, !opts[k]); refill(); showStats(); },
+}, make('span', {}, name, small ? make('small', { textContent: small }) : null));
+const segments = (choices, value, fn) => make('div', { className: 'seg' }, ...choices.map(([v, name]) =>
+  make('button', { textContent: name, 'aria-pressed': v === value, press: () => { fn(v); if (popFor) refill(); } })));
+
+const PAPERS = [['grid', 'Squares'], ['lines', 'Lines'], ['dots', 'Dots'], ['graph', 'Graph'], ['iso', 'Isometric'], ['blank', 'Blank']];
+const PEN_LIST = [
+  ['pen', 'Pen', 'Everyday writing'],
+  ['fountain', 'Fountain pen', 'Thick and thin with direction'],
+  ['brush', 'Brush pen', 'Press harder for bold strokes'],
+  ['pencil', 'Pencil', 'Lean it over to shade'],
+  ['dash', 'Dashed pen', 'For asymptotes and construction lines'],
+];
+const kindNow = () => (opts.tool === 'hl' ? 'hl' : opts.tool === 'eraser' ? 'eraser' : 'pen');
+/** Change the colour in the toolbar slot that is in use. */
+function swapColour(c) {
+  const hl = opts.tool === 'hl', slots = hl ? 'hlColours' : 'colours', now = hl ? 'hlColour' : 'penColour';
+  if (!opts[slots].includes(c)) opts[slots] = opts[slots].map(q => (q === opts[now] ? c : q));
+  set(now, c);
+}
+const tiles = list => make('div', { className: 'tiles' }, ...list.map(([k, name, fn]) =>
+  make('button', { tap: () => { closePop(); fn(); } }, make('span', { html: icon(k) }), name)));
+const PANELS = {
+  add: () => [
+    heading('Put on the page'),
+    tiles([
+      ['text', 'Text', () => media.text()], ['equation', 'Equation', () => equationPanel()], ['photo', 'Photo', () => media.photo()], ['pdf', 'PDF', addPdf],
+      ['video', 'Video', () => media.video()], ['youtube', 'YouTube', () => media.youtube()], ['stamp', 'Stamps', openStamps],
+    ]),
+    heading('Drawing instruments'),
+    tiles(['ruler', 'protractor', 'compass'].map(k => [k, k[0].toUpperCase() + k.slice(1), () => {
+      instruments.show(k);
+      if (instruments.kind) toast(k === 'compass' ? 'Drag the white handle to set the radius, then draw around the circle.' : k === 'ruler' ? 'Move it with one finger, turn it with two. Draw along the top edge.' : 'Draw outwards from the centre for a whole-degree angle.', 5000);
+    }])),
+    heading('For class'),
+    tiles([
+      ['cover', 'Cover', () => { surface.select(null); set('tool', 'cover'); toast('Drag over what you want to hide. Tap a cover to reveal it.', 4500); }],
+      ['timer', 'Timer', timer], ['mic', media.recorder ? 'Stop' : 'Record', () => media.record()],
+    ]),
+    ...(lesson()?.recordings.length ? [heading('Recordings'), ...lesson().recordings.map((r, i) => row(`Recording ${i + 1}`, () => { closePop(); media.listen(r); }, { icon: 'mic', small: `${new Date(r.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, ${mmss(r.length / 1000)} long`, tap: true }))] : []),
+  ],
+  pen: () => PEN_LIST.map(([k, n, small]) => row(n, () => { set('pen', k); closePop(); }, { icon: k, small, on: opts.pen === k })),
+  colour: () => {
+    const hl = opts.tool === 'hl', now = hl ? opts.hlColour : opts.penColour;
+    const own = make('input', { type: 'color', value: now, 'aria-label': 'Any colour' });
+    own.addEventListener('change', () => { swapColour(own.value); refill(); });
+    return [
+      heading('Change this colour'),
+      make('div', { className: 'swatches' }, ...(hl ? [...HL_COLOURS, '#c9a7ff', '#a3e635', '#ffb4a2'] : MORE_COLOURS).map(c =>
+        make('button', { 'aria-label': colourName(c), 'aria-pressed': c === now, press: () => { swapColour(c); refill(); } }, make('i', { '--c': c })))),
+      make('label', { className: 'row' }, make('span', {}, 'Any colour'), own),
+    ];
+  },
+  size: () => {
+    const kind = kindNow(), [lo, hi] = LIMITS[kind], key = kind + 'Size';
+    const dot = make('i', { className: 'dot', '--c': kind === 'eraser' ? '#c4ccd4' : kind === 'hl' ? opts.hlColour : opts.penColour });
+    const fit = () => dot.style.setProperty('--h', Math.min(60, kind === 'eraser' ? opts[key] / 2 : opts[key] * surface.view.s) + 'px');
+    // Even steps feel right on a curve: fine control for thin lines, coarse for thick.
+    const toSlider = v => Math.log(v / lo) / Math.log(hi / lo) * 100;
+    const slider = make('input', { type: 'range', min: 0, max: 100, step: 1, value: toSlider(opts[key]), 'aria-label': 'Thickness' });
+    slider.addEventListener('input', () => {
+      const v = Math.round(lo * (hi / lo) ** (slider.value / 100) * 10) / 10, old = opts[key];
+      if (opts.sizes[kind].some(s => s === v)) return;
+      opts.sizes = { ...opts.sizes, [kind]: opts.sizes[kind].map(s => (s === old ? v : s)) };
+      set(key, v); fit();
+    });
+    fit();
+    return [heading('Change this thickness'), make('div', { className: 'preview' }, dot), make('div', { className: 'slide' }, slider)];
+  },
+  eraser: () => [heading('Eraser'), segments([[false, 'Part of a stroke'], [true, 'Whole stroke']], opts.eraseWhole, v => set('eraseWhole', v))],
+  shape: () => [
+    ...[['auto', 'Automatic: just draw it'], ['line', 'Straight line'], ['arrow', 'Arrow'], ['dot', 'Point'], ['ellipse', 'Circle or ellipse'], ['rect', 'Rectangle'], ['triangle', 'Triangle'], ['right', 'Right-angled triangle']]
+      .map(([k, n]) => row(n, () => { set('shape', k); closePop(); }, { icon: k, on: opts.shape === k })),
+    make('hr'), toggle('Dashed', 'dash'),
+    make('p', { className: 'tip', textContent: 'On a graph, ends and points snap to the grid.' }),
+  ],
+  graph: () => [
+    heading('Graphs'),
+    ...Object.entries(PRESETS).map(([k, p]) => row(p.name, () => { set('graph', k); closePop(); toast('Drag a box where the graph should go, or tap.'); }, { icon: k === 'line' ? 'numline' : k, on: opts.graph === k })),
+    heading('Statistics'),
+    ...Object.entries(CHARTS).map(([k, p]) => row(p.name, () => { set('graph', k); closePop(); toast('Drag a box where the chart should go, or tap.'); }, { icon: k, on: opts.graph === k })),
+  ],
+  page: () => {
+    const i = surface.current, p = surface.pages[i];
+    return [
+      heading(`Page ${i + 1} of ${surface.pages.length}`),
+      make('p', { className: 'tip', textContent: lesson() ? { new: 'Not shared yet', shared: 'Shared', changed: 'Changed since you shared it' }[shareState(lesson(), p)] : '' }),
+      row('Add a page before', () => { closePop(); surface.insertPage(i, blankPaper(p)); }),
+      row('Add a page after', () => { closePop(); surface.insertPage(i + 1, blankPaper(p)); }),
+      make('hr'), heading('Paper on this page'),
+      segments(PAPERS.slice(0, 3), p.paper, v => { set('paper', v); surface.updatePage(i, { paper: v }); }),
+      segments(PAPERS.slice(3), p.paper, v => { set('paper', v); surface.updatePage(i, { paper: v }); }),
+      make('hr'), heading('Zoom'),
+      segments([['fit', 'Fit width'], [2, '200%'], [4, '400%']], null, v => { v === 'fit' ? surface.fit() : surface.zoomTo(v); }),
+      make('hr'),
+      row('Clear this page', () => { closePop(); surface.updatePage(i, { items: [] }); toast('Page cleared. Undo brings it back.'); }, { cls: 'danger', off: !p.items.length }),
+      row('Delete this page', () => { closePop(); surface.removePage(i); toast('Page deleted. Undo brings it back.'); }, { cls: 'danger', off: surface.pages.length === 1 }),
+    ];
+  },
+  more: () => [
+    row('Hide the toolbar', () => tuck(true), { icon: 'tuck', small: 'So the class sees only the page' }),
+    toggle('Row of favourite pens', 'favBar'),
+    make('hr'),
+    heading('Pressure'),
+    segments([[0, 'Off'], [0.6, 'Light'], [1, 'Strong']], opts.pressure, v => set('pressure', v)),
+    toggle('Draw ahead of the Pencil', 'predict', 'Hides lag by guessing the next few millimetres'),
+    toggle('Scribble to erase', 'scribble', 'Scribble tightly over ink to remove it'),
+    toggle('Hold to tidy shapes', 'tidy', 'Draw a line, circle, triangle or parabola, then keep still'),
+    make('hr'),
+    toggle('Scroll with one finger', 'oneFinger', 'Turn off if your hand moves the page'),
+    toggle('Draw with a finger', 'finger', 'Until a Pencil is used'),
+    make('hr'),
+    toggle('Show Pencil readings', 'stats', 'For checking speed and pressure'),
+  ],
+};
+
+// ---------- graph panel ----------
+
+function openGraphPanel(id) {
+  const find = () => surface.pages.flatMap(p => p.items).find(it => it.id === id);
+  if (!find()) return;
+  const save = change => {
+    const i = surface.pages.findIndex(p => p.items.some(it => it.id === id));
+    if (i < 0) return;
+    surface.commit(surface.withItems(i, surface.pages[i].items.map(it => (it.id === id ? { ...it, ...change } : it))));
+    surface.redraw();
+  };
+  const field = { type: 'text', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, enterKeyHint: 'done' };
+  const onEnter = el => el.addEventListener('keydown', e => { if (e.key === 'Enter') el.blur(); });
+  const fill = () => {
+    const g = find(), out = [];
+    if (!g) return [make('p', { className: 'tip', textContent: 'This graph has been removed.' })];
+    if (g.chart) {
+      const kind = CHARTS[g.chart];
+      out.push(heading(kind.name));
+      for (const [k, name] of kind.fields) {
+        const input = make('input', { ...field, value: g[k] ?? '', 'aria-label': name });
+        onEnter(input);
+        input.addEventListener('change', () => save({ [k]: input.value }));
+        out.push(make('label', { className: 'field' }, name, input));
+      }
+      if (g.chart === 'scatter') out.push(make('button', { className: 'row switch', role: 'switch', 'aria-checked': !!g.fit, press: () => { save({ fit: !find().fit }); again(); } }, make('span', {}, 'Line of best fit')));
+      out.push(make('p', { className: 'tip', textContent: kind.tip ?? 'Separate values with commas or spaces. For decimal commas, separate with semicolons: 3,5; 4,2.' }));
+      return out;
+    }
+    if (!g.line) {
+      out.push(heading('Plot functions'));
+      const fns = [...g.fns, { e: '', c: COLOURS[(g.fns.length + 1) % COLOURS.length] }];
+      fns.forEach((fn, i) => {
+        const err = make('p', { className: 'err', hidden: true });
+        const input = make('input', { ...field, value: fn.e, placeholder: g.deg ? 'y = 2sin x' : 'y = x² − 3x', 'aria-label': `Function ${i + 1}` });
+        onEnter(input);
+        const apply = () => {
+          const e = input.value.trim();
+          if (e === fn.e) return;
+          if (e) { try { parseFormula(e, !!g.deg); } catch (x) { err.textContent = x.message; err.hidden = false; return; } }
+          const next = find().fns.slice();
+          if (e) next[i] = { ...fn, e }; else next.splice(i, 1);
+          save({ fns: next }); again();
+        };
+        input.addEventListener('change', apply);
+        out.push(make('div', { className: 'fn' }, make('i', { '--c': fn.c }), input,
+          i < g.fns.length ? make('button', { textContent: '×', 'aria-label': 'Remove function', press: () => { save({ fns: find().fns.filter((_, k) => k !== i) }); again(); } }) : null), err);
+      });
+      const letters = [...new Set(g.fns.flatMap(fn => { try { return parseFormula(fn.e, !!g.deg).letters; } catch { return []; } }))].sort();
+      for (const k of letters) {
+        const value = g.vars?.[k] ?? 1, shown = make('output', { textContent: `${k} = ${value}` });
+        const slider = make('input', { type: 'range', min: Math.min(-5, value), max: Math.max(5, value), step: 0.1, value, 'aria-label': `Value of ${k}` });
+        let before = null;
+        slider.addEventListener('input', () => {
+          before ??= surface.pages;
+          const v = +slider.value, now = find();
+          shown.textContent = `${k} = ${v}`;
+          surface.preview({ ...now, vars: { ...now.vars, [k]: v } });
+        });
+        slider.addEventListener('change', () => { if (before) { surface.commit(surface.pages, before); before = null; } });
+        out.push(make('label', { className: 'vary' }, shown, slider));
+      }
+      out.push(make('p', { className: 'tip', textContent: letters.length ? 'Drag to change the graph.' : 'Try x^2, 1/x, |x|, √x, or x = 3. Letters such as a in ax^2 get a slider.' }));
+    }
+    out.push(heading('Axes'));
+    const err = make('p', { className: 'err', hidden: true });
+    const limits = (a, b, axis, step) => {
+      const boxes = [a, b, step].map((k, n) => make('input', { ...field, inputMode: 'text', value: String(g[k]), 'aria-label': `${axis} ${['from', 'to', 'numbers every'][n]}` }));
+      boxes.forEach(el => {
+        onEnter(el);
+        el.addEventListener('change', () => {
+          const [lo, hi, st] = boxes.map(x => parseFloat(x.value.replace(/[−–]/g, '-').replace(',', '.')));
+          const bad = !(hi > lo) ? `${axis} must go from a smaller to a larger number.` : !(st > 0) || (hi - lo) / st > 60 ? 'Choose a larger step between numbers.' : '';
+          err.textContent = bad; err.hidden = !bad;
+          if (!bad) { save({ [a]: lo, [b]: hi, [step]: st, even: g.even && (hi - lo) / (g.x1 - g.x0) === 1 }); again(); }
+        });
+      });
+      return [make('div', { className: 'range' }, `${axis} from`, boxes[0], 'to', boxes[1]), make('div', { className: 'range' }, 'step', boxes[2])];
+    };
+    out.push(...limits('x0', 'x1', 'x', 'xs'));
+    if (!g.line) out.push(...limits('y0', 'y1', 'y', 'ys'));
+    out.push(err);
+    return out;
+  };
+  const again = () => { if (popFor === 'graph-panel') $('pop').replaceChildren(...fill()); };
+  const b = surface.selScreenBox(), pw = 276;
+  const x = b.x1 + pw + 16 < innerWidth ? b.x1 + 16 : b.x0 - pw - 16 > 0 ? b.x0 - pw - 16 : innerWidth - pw - 8;
+  closePop();
+  openPop('graph-panel', { getBoundingClientRect: () => ({ left: x, width: pw - 8, top: b.y0 }), closest: () => null }, fill);
+}
+
+// ---------- handwriting to graphs and equations ----------
+
+/** Opens a small panel beside the selection. fill() makes its contents. */
+function panelBeside(key, fill) {
+  const b = surface.selScreenBox(), pw = 276, below = b.y1 + 70;
+  const x = b.x1 + pw + 16 < innerWidth ? b.x1 + 16 : b.x0 - pw - 16 > 0 ? b.x0 - pw - 16 : innerWidth - pw - 8;
+  const top = x === innerWidth - pw - 8 ? below : b.y0;
+  closePop();
+  openPop(key, { getBoundingClientRect: () => ({ left: x, width: pw - 8, top }), closest: () => null }, fill);
+}
+function preview(src) {
+  const c = make('canvas', { width: 504, height: 150, className: 'reading' }), g = c.getContext('2d');
+  try { parseEquation(src); } catch { return c; }
+  const { w, h } = equationSize(src, 100), size = 100 * Math.min(0.62, 470 / w, 136 / h), box = equationSize(src, size);
+  drawEquation(g, { src, c: '#1f2a37', size, x: (504 - box.w) / 2, y: (150 - box.h) / 2 });
+  return c;
+}
+
+let reading = 0;
+async function readSelection(want) {
+  const run = ++reading, sel = surface.sel, strokes = surface.selected();
+  const waiting = () => [heading('Reading your writing…')];
+  panelBeside('read', waiting);
+  let r;
+  try { r = await readMaths(strokes); } catch (e) {
+    if (run === reading && popFor === 'read') $('pop').replaceChildren(heading('Not read'), make('p', { className: 'tip', textContent: /Too much/.test(e.message) ? 'Circle one equation at a time.' : 'The handwriting reader could not start. The first time, it needs internet to download.' }));
+    return;
+  }
+  if (run !== reading || popFor !== 'read' || surface.sel !== sel) return;
+  const all = [r, ...r.candidates].filter(q => q.latex), graph = want === 'graph';
+  const usable = graph ? all.filter(q => q.plottable) : all;
+  const form = q => { try { return graph ? q.text : typedForm(q.latex); } catch { return q.text || q.latex; } };
+  const choices = [...new Set(usable.map(form))];
+  const show = value => {
+    const input = make('input', { type: 'text', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, enterKeyHint: 'done', value, 'aria-label': 'What you wrote' });
+    const err = make('p', { className: 'err', hidden: true });
+    let picture = preview(value);
+    const check = () => {
+      let bad = '';
+      try { graph ? parseFormula(input.value) : parseEquation(input.value); } catch (x) { bad = x.message; }
+      err.textContent = bad; err.hidden = !bad;
+      if (!bad) { const next = preview(input.value); picture.replaceWith(next); picture = next; }
+      return !bad;
+    };
+    input.addEventListener('input', check);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
+    const near = surface.pages[surface.selPage()]?.items.findLast(it => it.t === 'g' && !it.chart && !it.line);
+    const use = fn => () => { if (check()) { closePop(); fn(input.value.trim()); } };
+    $('pop').replaceChildren(...[
+      heading(value ? 'I read this as' : graph ? 'I could not read a function here' : 'I could not read this'), picture, make('div', { className: 'fn' }, input), err,
+      ...choices.filter(c => c !== value).length ? [heading('Or did you write'), make('div', { className: 'chips' }, ...choices.filter(c => c !== value).map(c => make('button', { textContent: c, tap: () => show(c) })))] : [],
+      make('div', { className: 'act' },
+        graph && near ? make('button', { className: 'plain', textContent: 'Add to graph', tap: use(e => addToGraph(near.id, e)) }) : null,
+        make('button', { className: 'main', textContent: graph ? 'New graph' : 'Replace writing', tap: use(graph ? e => graphFrom(strokes, e) : e => equationFrom(strokes, e)) })),
+    ]);
+    if (!value) { err.hidden = true; input.placeholder = 'Type it here'; }
+  };
+  show(choices[0] ?? '');
+}
+function graphFrom(strokes, e) {
+  const i = surface.selPage(), p = surface.pages[i], b = unionBox(strokes);
+  const key = /sin|cos|tan/.test(e) ? 'trig' : 'four', size = key === 'trig' ? [560, 240] : [340, 340];
+  // The nearest place to the writing, below it if possible, that covers the least of what is on the page.
+  const taken = p.items.map(it => unionBox([it])), [w, h] = size;
+  const spots = [[b.x0, b.y1 + 20], [b.x1 + 24, b.y0]];
+  for (let Y = 40; Y + h < p.h - 8; Y += 40) for (let X = 40; X + w < p.w - 8; X += 40) spots.push([X, Y]);
+  const cost = ([X, Y], k) => {
+    if (X + w > p.w - 8 || Y + h > p.h - 8) return Infinity;
+    const covered = taken.reduce((sum, t) => sum + Math.max(0, Math.min(X + w, t.x1) - Math.max(X, t.x0) + 16) * Math.max(0, Math.min(Y + h, t.y1) - Math.max(Y, t.y0) + 16), 0);
+    return covered * 100 + (k > 1 ? 10 + Math.hypot(X - b.x0, Y - b.y1) : k);
+  };
+  const [x, y] = spots.map((spot, k) => [cost(spot, k), spot]).reduce((m, c) => (c[0] < m[0] ? c : m))[1];
+  const g = surface.keepOnPage(i, { ...placeGraph(key, [x, y], [x + size[0], y + size[1]]), fns: [{ e, c: COLOURS[1] }] });
+  surface.addItem(i, g); surface.redraw();
+  surface.select({ page: p.id, ids: new Set([g.id]) }); openGraphPanel(g.id);
+}
+function addToGraph(id, e) {
+  const i = surface.pages.findIndex(p => p.items.some(it => it.id === id));
+  if (i < 0) return;
+  surface.commit(surface.withItems(i, surface.pages[i].items.map(it => (it.id !== id ? it : { ...it, fns: [...it.fns, { e, c: COLOURS[(it.fns.length + 1) % COLOURS.length] }] }))));
+  surface.redraw(); surface.select({ page: surface.pages[i].id, ids: new Set([id]) }); openGraphPanel(id);
+}
+function equationFrom(strokes, src) {
+  const i = surface.selPage(), b = unionBox(strokes), one = equationSize(src, 100), gone = new Set(strokes.map(q => q.id));
+  // About as tall as the writing, within reason.
+  const size = Math.max(16, Math.min(60, 100 * Math.min((b.y1 - b.y0) / one.h, (b.x1 - b.x0) * 1.15 / one.w)));
+  const it = { id: uid(), at: Date.now(), t: 'e', src, c: strokes[0].c, size, x: b.x0, y: b.y0, ...equationSize(src, size) };
+  surface.commit(surface.withItems(i, [...surface.pages[i].items.filter(q => !gone.has(q.id)), it]));
+  surface.redraw(); surface.select({ page: surface.pages[i].id, ids: new Set([it.id]) });
+}
+function equationPanel(item) {
+  const input = make('input', { type: 'text', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, enterKeyHint: 'done', value: item?.src ?? '', placeholder: '(x+1)/2 = sqrt(5)', 'aria-label': 'Equation' });
+  const err = make('p', { className: 'err', hidden: true });
+  let picture = preview(input.value);
+  input.addEventListener('input', () => {
+    try { parseEquation(input.value); err.hidden = true; const next = preview(input.value); picture.replaceWith(next); picture = next; } catch (x) { err.textContent = x.message; err.hidden = !input.value; }
+  });
+  const save = make('button', { className: 'main', textContent: item ? 'Save' : 'Add', tap: () => {
+    const src = input.value.trim();
+    try { parseEquation(src); } catch (x) { err.textContent = x.message; err.hidden = false; return; }
+    close();
+    if (item) surface.editSelection(() => [{ ...item, src, ...equationSize(src, item.size) }]);
+    else { const { w, h } = equationSize(src, 28); media.place({ t: 'e', src, c: opts.penColour, size: 28 }, w, h); drawBar(); }
+  } });
+  const close = sheet('Equation', [picture, input, err, make('p', { className: 'tip', textContent: 'Type x^2, a_1, (a+b)/(2c), sqrt(x), theta, <=. Circle handwriting with the lasso to have it typed for you.' })], [save]);
+  input.focus();
+}
+
+// ---------- sharing ----------
+
+async function openShare() {
+  closePop(); surface.select(null);
+  const l = lesson();
+  if (!l) return;
+  const fresh = surface.pages.filter(p => shareState(l, p) !== 'shared');
+  let only = fresh.length > 0 && fresh.length < surface.pages.length;
+  const names = { new: 'not shared', changed: 'changed', shared: 'shared' };
+  const body = make('div'), count = {};
+  for (const p of surface.pages) { const k = shareState(l, p); count[k] = (count[k] ?? 0) + 1; }
+  const go = make('button', { className: 'main' });
+  let ready = null, run = 0;
+  const reset = () => { run++; ready = null; go.disabled = false; go.textContent = 'Prepare pages'; draw(); };
+  const draw = () => body.replaceChildren(
+    make('p', { textContent: `Pages: ${Object.keys(names).filter(k => count[k]).map(k => `${count[k]} ${names[k]}`).join(', ')}.` }),
+    ...(fresh.length && fresh.length < surface.pages.length ? [segments([[true, `New and changed (${fresh.length})`], [false, `All pages (${surface.pages.length})`]], only, v => { only = v; reset(); })] : []),
+    segments([['pdf', 'One PDF'], ['images', 'Pictures']], opts.shareAs, v => { set('shareAs', v); reset(); }),
+    make('p', { className: 'tip', textContent: 'In the share menu choose OneNote, then the notebook and section. OneNote gets a new copy each time, so a changed page arrives next to the old one.' }),
+  );
+  const title = [l.title || l.topic || 'Lesson', l.date].join(' ').replace(/[\\/:*?"<>|]/g, '-');
+  go.addEventListener('click', async () => {
+    if (ready) {
+      const { files, pages } = ready;
+      if (!await sendFiles(files)) return;
+      for (const p of pages) l.shared[p.id] = pagePrint(p);
+      await putLesson(l); close(); toast('Marked as shared.');
+      return;
+    }
+    const pages = only ? fresh : surface.pages, mine = ++run;
+    go.disabled = true;
+    const step = i => { if (mine === run) go.textContent = `Page ${i + 1} of ${pages.length}…`; };
+    try {
+      const files = opts.shareAs === 'pdf'
+        ? [new File([await makePdf(pages, step)], `${title}.pdf`, { type: 'application/pdf' })]
+        : (await pageImages(pages, step)).map(({ blob }, i) => new File([blob], `${title} ${String(i + 1).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }));
+      if (mine !== run) return;
+      ready = { files, pages }; go.textContent = 'Share to OneNote';
+    } catch { toast('The pages could not be prepared.'); go.textContent = 'Try again'; }
+    go.disabled = false;
+  });
+  const close = sheet('Share this lesson', [body], [go]);
+  reset();
+}
+
+function addPdf() {
+  pickFile('application/pdf,.pdf', async file => {
+    toast('Opening the PDF…', 60000);
+    try { surface.insertPages((surface.current ?? 0) + 1, await pdfPages(file, lesson().id)); $('toast').hidden = true; } catch (e) { toast(e.message, 5000); }
+  });
+}
+
+// ---------- stamps ----------
+
+async function saveStamp(items) {
+  const b = unionBox(items);
+  await putStamp({ id: uid(), items: items.map(it => transformed(it, { dx: -b.x0, dy: -b.y0 })), w: b.x1 - b.x0, h: b.y1 - b.y0 });
+  toast('Saved. Find it under + and Stamps.');
+}
+async function openStamps() {
+  const list = await stamps();
+  const use = s => {
+    close();
+    const i = surface.current ?? 0, [cx, cy] = surface.toPage(i, surface.W / 2, (surface.H + surface.inset) / 2);
+    const items = s.items.map(it => ({ ...transformed(it, { dx: cx - s.w / 2, dy: cy - s.h / 2 }), id: uid(), at: Date.now() }));
+    surface.commit(surface.withItems(i, [...surface.pages[i].items, ...items]));
+    set('tool', 'lasso'); surface.redraw(); surface.select({ page: surface.pages[i].id, ids: new Set(items.map(it => it.id)) });
+  };
+  const picture = s => {
+    const c = make('canvas', { width: 240, height: 180 }), g = c.getContext('2d'), k = Math.min(220 / s.w, 160 / s.h, 3);
+    g.translate(120 - s.w * k / 2, 90 - s.h * k / 2); g.scale(k, k);
+    s.items.forEach(it => drawItem(g, it));
+    return c;
+  };
+  const close = sheet('Stamps', [list.length
+    ? make('div', { className: 'stamps' }, ...list.map(s => make('div', {}, make('button', { 'aria-label': 'Use this stamp', tap: () => use(s) }, picture(s)), make('button', { className: 'danger', textContent: 'Remove', tap: async () => { await dropStamp(s.id); openStamps(); } }))))
+    : make('p', { textContent: 'Circle something with the lasso, such as a set of axes, then choose Save as stamp. It will be here in every lesson.' })]);
+}
+
+// ---------- selection strip, page gaps ----------
+
+function drawStrip() {
+  drawBar();
+  const strip = $('strip'), chosen = surface.selected();
+  strip.hidden = !chosen.length || surface.act?.kind === 'move';
+  if (strip.hidden) return;
+  const one = chosen.length === 1 ? chosen[0] : null, graph = one?.t === 'g' ? one : null;
+  const ink = opts.tool === 'lasso' && chosen.some(it => it.t === 's' && it.tool === 'pen') && chosen.every(it => it.t === 's');
+  strip.replaceChildren(...[
+    graph && make('button', { textContent: graph.line || graph.chart ? 'Edit' : 'Edit and plot', press: () => openGraphPanel(graph.id) }),
+    one?.t === 'x' && make('button', { textContent: 'Edit', tap: () => media.text(one) }),
+    ink && make('button', { textContent: 'Make graph', press: () => readSelection('graph') }),
+    ink && make('button', { textContent: 'Make equation', press: () => readSelection('equation') }),
+    one?.t === 'e' && make('button', { textContent: 'Edit', press: () => equationPanel(one) }),
+    one?.t === 'v' && make('button', { textContent: 'Play', tap: () => media.play(one) }),
+    make('button', { textContent: 'Duplicate', press: () => surface.duplicateSelection() }),
+    !chosen.some(it => it.file) && make('button', { textContent: 'Save as stamp', press: () => saveStamp(chosen) }),
+    make('button', { textContent: 'Delete', className: 'danger', press: () => { closePop(); surface.deleteSelection(); } }),
+  ].filter(Boolean));
+  placeFloats();
+}
+
+function placeFloats() {
+  $('page').textContent = `${(surface.current ?? 0) + 1} / ${surface.pages.length}`;
+  if (surface.sel && !$('strip').hidden) {
+    const b = surface.selScreenBox(), el = $('strip'), min = $('bar').offsetHeight + 8;
+    const above = b.y0 - el.offsetHeight - 10;
+    el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, (b.x0 + b.x1 - el.offsetWidth) / 2)) + 'px';
+    el.style.top = Math.max(min, Math.min(innerHeight - el.offsetHeight - 8, above > min ? above : b.y1 + 16)) + 'px';
+  }
+  // One "add page" button in the space under each page.
+  const box = $('gaps');
+  while (box.children.length < surface.pages.length) {
+    const i = box.children.length;
+    box.append(make('button', { textContent: '+ Add page', press: () => { closePop(); surface.insertPage(i + 1, blankPaper(surface.pages[i])); } }));
+  }
+  while (box.children.length > surface.pages.length) box.lastChild.remove();
+  const { s, x, y } = surface.view;
+  surface.pages.forEach((p, i) => {
+    const el = box.children[i], cy = y + (surface.tops[i] + p.h + 22) * s;
+    const show = s > 0.6 && cy > 60 && cy < innerHeight + 30;
+    el.hidden = !show;
+    if (show) el.style.transform = `translate(${x + surface.docW * s / 2}px, ${cy}px) translate(-50%, -50%)`;
+  });
+}
+
+// ---------- Pencil readings ----------
+
+let samples = 0, events = 0, frames = 0, lag = 0, last = null, running = false;
+function countSample(e, n) { samples += n; events++; lag += performance.now() - e.timeStamp; last = e; }
+function showStats() {
+  $('stats').hidden = !opts.stats;
+  if (!opts.stats || running) return;
+  running = true;
+  let t = performance.now();
+  samples = events = frames = lag = 0;
+  const tick = now => {
+    if (!opts.stats) { running = false; return; }
+    frames++;
+    if (now - t >= 500) {
+      const k = 1000 / (now - t);
+      const wait = events ? (lag / events).toFixed(1) + ' ms' : '–';
+      const ahead = last?.getPredictedEvents ? last.getPredictedEvents().length : 'no';
+      $('stats').textContent = `Screen    ${Math.round(frames * k)} per second\nPencil    ${Math.round(samples * k)} points per second\nWait      ${wait}\nPressure  ${last ? last.pressure.toFixed(2) : '–'}\nAhead     ${ahead}`;
+      t = now; samples = events = frames = lag = 0;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+// ---------- keyboard ----------
+
+addEventListener('keydown', e => {
+  if (e.target.matches?.('input')) return;
+  const k = e.key.toLowerCase();
+  if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); e.shiftKey ? surface.redo() : surface.undo(); }
+  else if ((k === 'backspace' || k === 'delete') && surface.sel) surface.deleteSelection();
+  else if (k === 'escape') { closePop(); surface.select(null); }
+});
+
+// ---------- start ----------
+
+drawFavs(); drawBar(); showStats();
+new ResizeObserver(measureBar).observe($('bar'));
+navigator.storage?.persist?.();
+try {
+  // Pages from the first test version become a lesson of their own.
+  const old = await takeOldPages();
+  if (old) {
+    if (old.some(p => p.items.length)) await keeper.create(newLesson({ title: 'First test' }), old);
+    await forgetOldPages();
+  }
+  const last = (await lessons()).find(l => l.id === localStorage.getItem('lesson'));
+  if (last) await library.open(last); else await library.show();
+} catch { toast('The saved lessons could not be opened.', 8000); }
+if (location.hash === '#debug') Object.assign(window, { opts, surface, keeper, library, media, instruments });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+setTimeout(() => keepOffline(() => surface.idle && !document.hidden).catch(() => {}), 8000);

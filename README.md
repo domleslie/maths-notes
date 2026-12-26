@@ -1,0 +1,27 @@
+# Maths Notes
+
+Handwriting app for iPad and Apple Pencil. Plain HTML, CSS and JavaScript with no build step: serve this folder over HTTPS.
+
+- `js/main.js`: toolbar, menus, sharing, stamps, start-up
+- `js/canvas.js`: Pencil and finger input, drawing, scroll and zoom, undo
+- `js/geometry.js`: strokes, eraser cutting, lasso
+- `js/shapes.js`: ready-made shapes, tidying, scribble detection
+- `js/graph.js`, `js/formula.js`, `js/charts.js`: axes, plotted functions, statistics charts
+- `js/items.js`: pictures, text, video and answer covers on the page
+- `js/instruments.js`: ruler, protractor, compass
+- `js/media.js`: adding photos, video, text and sound; class timer
+- `js/library.js`, `js/lessons.js`, `js/store.js`: lesson list, saving, device storage
+- `js/assets.js`: pictures and PDF pages as bitmaps
+- `js/export.js`, `js/backup.js`: PDF for sharing, backup file
+- `js/equation.js`: typed equations
+- `js/reader.js`: loads the handwriting recogniser when needed, keeps it for offline use, reads pages for search
+- `js/recognise/`: the handwriting recogniser, with its own README. Files over 5 MB are split into numbered pieces, which `worker.js` joins
+- `vendor/pdfjs`: Mozilla PDF.js 6.5.438 (Apache 2.0), legacy build, files renamed to `.js`
+
+Change `CACHE` in `sw.js` with every release, or devices keep the old version. List new files there too.
+If anything in `js/recognise/` changes, also change `STORE` in `js/reader.js`.
+
+## Licences
+
+- `js/recognise/models/maths.onnx` was trained on Google's MathWriting collection, CC BY-NC-SA 4.0. It may not be used commercially. See `js/recognise/README.md` for this and the other recogniser files.
+- `vendor/pdfjs` is Apache 2.0.
