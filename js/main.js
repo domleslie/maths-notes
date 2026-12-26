@@ -16,6 +16,7 @@ import { parseEquation, typedForm, equationSize, drawEquation } from './equation
 import { Indexer, keepOffline, prepare, readMaths } from './reader.js';
 import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
 
+const VERSION = 6; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -350,6 +351,7 @@ const PANELS = {
     toggle('Draw with a finger', 'finger', 'Until a Pencil is used'),
     make('hr'),
     toggle('Show Pencil readings', 'stats', 'For checking speed and pressure'),
+    make('p', { className: 'tip', textContent: `Version ${VERSION}` }),
   ],
 };
 
@@ -469,7 +471,7 @@ async function readSelection(want) {
   panelBeside('read', waiting);
   let r;
   try { r = await readMaths(strokes); } catch (e) {
-    if (run === reading && popFor === 'read') $('pop').replaceChildren(heading('Not read'), make('p', { className: 'tip', textContent: /Too much/.test(e.message) ? 'Circle one equation at a time.' : 'The handwriting reader could not start. The first time, it needs internet to download.' }));
+    if (run === reading && popFor === 'read') $('pop').replaceChildren(heading('Not read'), make('p', { className: 'tip', textContent: /Too much/.test(e.message) ? 'Circle one equation at a time.' : 'The handwriting reader could not start. The first time, it needs internet to download.' }), make('p', { className: 'why', textContent: `Version ${VERSION}: ${String(e?.message ?? e).slice(0, 300)}` }));
     return;
   }
   if (run !== reading || popFor !== 'read' || surface.sel !== sel) return;
@@ -757,6 +759,11 @@ if (location.hash === '#debug') Object.assign(window, { opts, surface, keeper, l
 if ('serviceWorker' in navigator) {
   const had = navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('controllerchange', () => had && toast('A new version is ready. It opens the next time you close and reopen the app.', 7000));
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
+    if (!had) return;
+    // Nothing written since opening: start the new version at once.
+    if (surface.lastPen < 0) { await keeper.save(true); location.reload(); }
+    else toast('A new version is ready. It opens the next time you close and reopen the app.', 7000);
+  });
 }
 setTimeout(() => keepOffline(() => surface.idle && !document.hidden).catch(() => {}), 8000);

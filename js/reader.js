@@ -4,7 +4,8 @@ import { getPages, getWords, lessons, putWords } from './store.js';
 import { pagePrint } from './export.js';
 import { parseFormula } from './formula.js';
 
-const STORE = 'recogniser-2'; // change when anything in js/recognise/ changes
+const STORE = 'recogniser-3'; // change when anything in js/recognise/ changes, and READER in sw.js with it
+const READ = 2; // raise to have every lesson looked at again for search
 const home = new URL('./recognise/', import.meta.url);
 let lib;
 const load = () => (lib ??= import('./recognise/index.js').catch(e => { lib = null; throw e; }));
@@ -20,7 +21,7 @@ export async function keepOffline(idle) {
   for (const f of FILES) {
     const url = new URL(f, home).href;
     while (!idle()) await new Promise(r => setTimeout(r, 1000));
-    if (!await cache.match(url)) { const r = await fetch(url); if (r.ok) await cache.put(url, r); else return; }
+    if (!await cache.match(url)) { const r = await fetch(`${url}?v=${STORE}`, { cache: 'no-cache' }); if (r.ok) await cache.put(url, r); else return; }
   }
   for (const k of await caches.keys()) if (k.startsWith('recogniser-') && k !== STORE) await caches.delete(k);
 }
@@ -42,7 +43,7 @@ export class Indexer {
     try {
       if (page) { await this.read(lesson.id, page); this.done.add(page); } else await this.others(lesson.id);
       this.failures = 0;
-    } catch { if ((this.failures = (this.failures ?? 0) + 1) > 2 && page) this.done.add(page); } finally { this.busy = false; }
+    } catch { this.queue = []; if ((this.failures = (this.failures ?? 0) + 1) > 2 && page) this.done.add(page); } finally { this.busy = false; }
   }
   /** Returns true if the page had to be read. */
   async read(lessonId, page) {
@@ -61,9 +62,9 @@ export class Indexer {
         const stamp = `${l.id} ${l.updated}`;
         if (l.id === openId || this.tried.has(stamp)) continue;
         this.tried.add(stamp);
-        if ((await getWords(`${l.id}/`))?.seen === l.updated) continue;
+        if ((await getWords(`${l.id}/`))?.seen === `${READ} ${l.updated}`) continue;
         this.queue = (await getPages(l)).map(page => [l.id, page]);
-        this.queue.push([l.id, null, l.updated]);
+        this.queue.push([l.id, null, `${READ} ${l.updated}`]);
         break;
       }
     }

@@ -1,5 +1,6 @@
 // Keeps a copy of the app on the device so it opens with no internet.
-const CACHE = 'maths-notes-5';
+const CACHE = 'maths-notes-6';
+const READER = 'recogniser-3'; // the same as STORE in js/reader.js
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icons/180.png', 'icons/192.png', 'icons/512.png',
   ...['pdf.min.js', 'pdf.worker.min.js', 'wasm/jbig2.wasm', 'wasm/openjpeg.wasm', 'wasm/qcms_bg.wasm'].map(f => `vendor/pdfjs/${f}`),
   ...['FoxitDingbats.pfb', 'FoxitFixed.pfb', 'FoxitFixedBold.pfb', 'FoxitFixedBoldItalic.pfb', 'FoxitFixedItalic.pfb', 'FoxitSerif.pfb',
@@ -20,7 +21,12 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   // The handwriting reader has a cache of its own, filled by js/reader.js.
-  if (e.request.url.includes('/js/recognise/')) { e.respondWith(caches.match(e.request).then(r => r || fetch(e.request))); return; }
+  // An older copy is only used when there is no internet and the new one is not complete yet.
+  if (e.request.url.includes('/js/recognise/')) {
+    e.respondWith(caches.open(READER).then(c => c.match(e.request))
+      .then(r => r || fetch(e.request, { cache: 'no-cache' }).catch(async err => { const old = await caches.match(e.request); if (old) return old; throw err; })));
+    return;
+  }
   e.respondWith(caches.open(CACHE).then(async c =>
     (await c.match(e.request, { ignoreSearch: true })) || (e.request.mode === 'navigate' && await c.match('index.html')) || fetch(e.request)));
 });

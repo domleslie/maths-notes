@@ -4,6 +4,19 @@ import { engine } from './engine.js';
 ort.env.wasm.numThreads = 1; // more would need special headers that free hosts do not send
 ort.env.wasm.wasmPaths = new URL('./ort/', import.meta.url).href;
 
+// The runtime asks for shared memory that may grow to 4 GB. Safari on iPad sets the whole amount
+// aside at once and refuses ("Out of memory"), so ask for less, and less again if need be.
+const Memory = WebAssembly.Memory;
+WebAssembly.Memory = function (want) {
+  if (!want.shared) return new Memory(want);
+  let failed;
+  for (const mb of [512, 256, 128]) {
+    try { return new Memory({ ...want, maximum: Math.min(want.maximum, mb * 16) }); } catch (e) { failed = e; }
+  }
+  throw failed;
+};
+WebAssembly.Memory.prototype = Memory.prototype;
+
 // Large files are kept in pieces under 5 MB, the most some free hosts accept.
 const PIECES = { 'ort/ort-wasm-simd-threaded.wasm': 3, 'models/words.onnx': 2 };
 async function bytes(path) {

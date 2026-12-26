@@ -19,8 +19,8 @@ Handwriting app for iPad and Apple Pencil. Plain HTML, CSS and JavaScript with n
 - `js/recognise/`: the handwriting recogniser, with its own README. Files over 5 MB are split into numbered pieces, which `worker.js` joins
 - `vendor/pdfjs`: Mozilla PDF.js 6.5.438 (Apache 2.0), legacy build, files renamed to `.js`
 
-Change `CACHE` in `sw.js` with every release, or devices keep the old version. List new files there too.
-If anything in `js/recognise/` changes, also change `STORE` in `js/reader.js`.
+Change `CACHE` in `sw.js` and `VERSION` in `js/main.js` with every release, or devices keep the old version. List new files there too.
+If anything in `js/recognise/` changes, also change `STORE` in `js/reader.js` and `READER` in `sw.js`.
 
 ## Licences
 
