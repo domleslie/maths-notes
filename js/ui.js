@@ -37,6 +37,7 @@ export function toast(s, ms = 3200) {
 const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const ICON = {
   home: '<path d="M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v5H4zM14 15h6v5h-6z"/>',
+  paper: '<path d="M5.500 3.500h13v17h-13zM5.500 9h13M5.500 14.500h13M10 3.500v17M14.300 3.500v17"/>',
   plus: '<path d="M12 4.500v15M4.500 12h15"/>',
   share: '<path d="M12 15V3.500M8 7l4-3.700L16 7"/><path d="M7.500 10.500H5v10h14v-10h-2.500"/>',
   equation: '<path d="M4 13.500l2-1 2.500 6L12 5.500h8.500M13 11l5.500 7M18.500 11L13 18"/>',

@@ -1,4 +1,5 @@
 import { Surface } from './canvas.js';
+import { PAPERS, paperPicker } from './paper.js';
 import { uid, transformed, unionBox } from './geometry.js';
 import { drawItem } from './items.js';
 import { PRESETS, placeGraph } from './graph.js';
@@ -33,7 +34,7 @@ const opts = {
   tool: 'pen', penColour: COLOURS[0], penSize: 2.3, hlColour: HL_COLOURS[0], hlSize: 18, eraserSize: 34,
   eraseWhole: false, shape: 'auto', dash: false, graph: 'four',
   pen: 'pen', colours: COLOURS, hlColours: HL_COLOURS, sizes: SIZES,
-  pressure: 0.6, predict: true, tidy: true, scribble: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, shareAs: 'pdf',
+  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, shareAs: 'pdf',
   favs: [
     { tool: 'pen', pen: 'pen', c: '#1b2430', size: 2.3 }, { tool: 'pen', pen: 'pen', c: '#1d5fd1', size: 2.3 },
     { tool: 'pen', pen: 'pen', c: '#cf2f2f', size: 2.3 }, { tool: 'pen', pen: 'pencil', c: '#1b2430', size: 2.3 },
@@ -45,12 +46,17 @@ const set = (k, v) => { opts[k] = v; localStorage.setItem('options', JSON.string
 
 // ---------- surface ----------
 
-let surface;
+let surface, toolBefore = null; // the pen to go back to after circling something
 const instruments = new Instruments($('stage'), () => surface?.view.s ?? 1);
 surface = new Surface($('stage'), opts, {
   change: () => { keeper.soon(); drawBar(); },
   view: () => surface && placeFloats(),
-  select: () => surface && drawStrip(),
+  select: () => {
+    if (!surface) return;
+    if (!surface.sel && toolBefore) { const k = toolBefore; toolBefore = null; if (opts.tool === 'lasso') set('tool', k); }
+    drawStrip();
+  },
+  ring: r => offerRing(r),
   placed: (page, g) => { $('toast').hidden = true; set('tool', 'pen'); surface.select({ page, ids: new Set([g.id]) }); if (!g.line) openGraphPanel(g.id); },
   stats: (e, n) => opts.stats && countSample(e, n),
   hint: () => toast('Write with the Apple Pencil. Use fingers to scroll and zoom.'),
@@ -136,6 +142,10 @@ press($('undo'), () => { closePop(); surface.undo(); });
 press($('redo'), () => { closePop(); surface.redo(); });
 press($('page'), () => togglePop('page', $('page')));
 press($('more'), () => togglePop('more', $('more')));
+$('paper').innerHTML = icon('paper') + '<span>Paper</span>';
+press($('paper'), () => togglePop('paper', $('paper')));
+for (const [id, k] of [['zoomin', 1.25], ['zoomout', 0.8]]) press($(id), () => { closePop(); surface.zoomTo(surface.view.s * k); });
+press($('zoomfit'), () => { closePop(); surface.fit(); });
 
 let barKey = '', penIcon = 'pen';
 const favOn = f => opts.tool === f.tool && (f.tool === 'hl' ? opts.hlColour === f.c && opts.hlSize === f.size : opts.pen === f.pen && opts.penColour === f.c && opts.penSize === f.size);
@@ -145,7 +155,8 @@ function drawFavs() {
   if (key === favKey) return;
   favKey = key;
   const box = $('favs');
-  box.hidden = !opts.favBar;
+  $('bar').querySelector('.row2').hidden = !opts.favBar;
+  if (opts.favBar) $('view').prepend($('page')); else $('share').before($('page'));
   const now = opts.tool === 'hl' ? { tool: 'hl', c: opts.hlColour, size: opts.hlSize } : { tool: 'pen', pen: opts.pen, c: opts.penColour, size: opts.penSize };
   box.replaceChildren(...opts.favs.map((f, i) => {
     const w = f.tool === 'hl' ? 11 : Math.min(9, 1 + f.size * 1.3);
@@ -219,12 +230,11 @@ const heading = s => make('h2', { textContent: s });
 const row = (name, fn, o = {}) => make('button', { className: 'row ' + (o.cls ?? ''), [o.tap ? 'tap' : 'press']: fn, disabled: !!o.off, ...(o.on !== undefined && { 'aria-pressed': o.on }) },
   o.icon ? make('span', { html: icon(o.icon), style: 'flex:none;display:flex' }) : null, make('span', {}, name, o.small ? make('small', { textContent: o.small }) : null));
 const toggle = (name, k, small) => make('button', {
-  className: 'row switch', role: 'switch', 'aria-checked': !!opts[k], press: () => { set(k, !opts[k]); refill(); showStats(); },
+  className: 'row switch', role: 'switch', 'aria-checked': !!opts[k], press: () => { set(k, !opts[k]); refill(); showStats(); placeFloats(); },
 }, make('span', {}, name, small ? make('small', { textContent: small }) : null));
 const segments = (choices, value, fn) => make('div', { className: 'seg' }, ...choices.map(([v, name]) =>
   make('button', { textContent: name, 'aria-pressed': v === value, press: () => { fn(v); if (popFor) refill(); } })));
 
-const PAPERS = [['grid', 'Squares'], ['lines', 'Lines'], ['dots', 'Dots'], ['graph', 'Graph'], ['iso', 'Isometric'], ['blank', 'Blank']];
 const PEN_LIST = [
   ['pen', 'Pen', 'Everyday writing'],
   ['fountain', 'Fountain pen', 'Thick and thin with direction'],
@@ -308,9 +318,8 @@ const PANELS = {
       make('p', { className: 'tip', textContent: lesson() ? { new: 'Not shared yet', shared: 'Shared', changed: 'Changed since you shared it' }[shareState(lesson(), p)] : '' }),
       row('Add a page before', () => { closePop(); surface.insertPage(i, blankPaper(p)); }),
       row('Add a page after', () => { closePop(); surface.insertPage(i + 1, blankPaper(p)); }),
-      make('hr'), heading('Paper on this page'),
-      segments(PAPERS.slice(0, 3), p.paper, v => { set('paper', v); surface.updatePage(i, { paper: v }); }),
-      segments(PAPERS.slice(3), p.paper, v => { set('paper', v); surface.updatePage(i, { paper: v }); }),
+      make('hr'),
+      row('Paper', () => openPop('paper', $('page'), PANELS.paper), { icon: 'paper', small: p.pdf ? 'PDF page' : PAPERS.find(q => q[0] === p.paper)?.[1] }),
       make('hr'), heading('Zoom'),
       segments([['fit', 'Fit width'], [2, '200%'], [4, '400%']], null, v => { v === 'fit' ? surface.fit() : surface.zoomTo(v); }),
       make('hr'),
@@ -318,14 +327,23 @@ const PANELS = {
       row('Delete this page', () => { closePop(); surface.removePage(i); toast('Page deleted. Undo brings it back.'); }, { cls: 'danger', off: surface.pages.length === 1 }),
     ];
   },
+  paper: () => {
+    const i = surface.current, p = surface.pages[i], many = surface.pages.filter(q => !q.pdf).length > 1;
+    return [
+      heading(p.pdf ? 'Paper for blank pages you add' : 'Paper on this page'),
+      paperPicker(blankPaper(p), v => { set('paper', v); if (!p.pdf) surface.setPaper(v, k => k === i); refill(); }),
+      ...(many ? [row('Use on every page', () => { const v = blankPaper(p); closePop(); surface.setPaper(v); toast(`${PAPERS.find(q => q[0] === v)[1]} on every page. Undo brings the old paper back.`); }, { small: 'PDF pages stay as they are' })] : []),
+    ];
+  },
   more: () => [
     row('Hide the toolbar', () => tuck(true), { icon: 'tuck', small: 'So the class sees only the page' }),
-    toggle('Row of favourite pens', 'favBar'),
+    toggle('Second row', 'favBar', 'Favourite pens, paper and zoom'),
     make('hr'),
     heading('Pressure'),
     segments([[0, 'Off'], [0.6, 'Light'], [1, 'Strong']], opts.pressure, v => set('pressure', v)),
     toggle('Draw ahead of the Pencil', 'predict', 'Hides lag by guessing the next few millimetres'),
     toggle('Scribble to erase', 'scribble', 'Scribble tightly over ink to remove it'),
+    toggle('Circle to select', 'ring', 'Draw around writing with the pen to make a graph or move it'),
     toggle('Hold to tidy shapes', 'tidy', 'Draw a line, circle, triangle or parabola, then keep still'),
     make('hr'),
     toggle('Scroll with one finger', 'oneFinger', 'Turn off if your hand moves the page'),
@@ -636,13 +654,38 @@ function drawStrip() {
   placeFloats();
 }
 
+/** Writing was circled with the pen: offer to use it, without getting in the way if the circle was meant as a circle. */
+let ringTimer;
+function offerRing(r) {
+  prepare();
+  const i = surface.pages.findIndex(p => p.id === r.page), box = $('ring');
+  const use = then => () => {
+    hideRing(); closePop();
+    const was = opts.tool;
+    set('tool', 'lasso'); surface.useRing(r); toolBefore = was;
+    if (then) readSelection(then);
+  };
+  box.replaceChildren(
+    make('button', { textContent: 'Make graph', press: use('graph') }), make('button', { textContent: 'Make equation', press: use('equation') }),
+    make('button', { textContent: 'Select', press: use() }));
+  box.hidden = false;
+  placeBeside(box, surface.screenBox(i, unionBox(surface.pages[i].items.filter(it => it.id === r.ring))));
+  clearTimeout(ringTimer); ringTimer = setTimeout(hideRing, 6000);
+}
+function hideRing() { $('ring').hidden = true; }
+for (const id of ['stage', 'bar']) $(id).addEventListener('pointerdown', hideRing, true);
+/** Above a box on the screen, or below it if there is no room. */
+function placeBeside(el, b) {
+  const min = $('bar').offsetHeight + 8, above = b.y0 - el.offsetHeight - 10;
+  el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, (b.x0 + b.x1 - el.offsetWidth) / 2)) + 'px';
+  el.style.top = Math.max(min, Math.min(innerHeight - el.offsetHeight - 8, above > min ? above : b.y1 + 16)) + 'px';
+}
+
 function placeFloats() {
-  $('page').textContent = `${(surface.current ?? 0) + 1} / ${surface.pages.length}`;
+  $('page').textContent = `${opts.favBar ? 'Page ' : ''}${(surface.current ?? 0) + 1} / ${surface.pages.length}${opts.favBar ? ' ▾' : ''}`;
+  $('zoomfit').textContent = `${Math.round(surface.zoom * 100)}%`;
   if (surface.sel && !$('strip').hidden) {
-    const b = surface.selScreenBox(), el = $('strip'), min = $('bar').offsetHeight + 8;
-    const above = b.y0 - el.offsetHeight - 10;
-    el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, (b.x0 + b.x1 - el.offsetWidth) / 2)) + 'px';
-    el.style.top = Math.max(min, Math.min(innerHeight - el.offsetHeight - 8, above > min ? above : b.y1 + 16)) + 'px';
+    placeBeside($('strip'), surface.selScreenBox());
   }
   // One "add page" button in the space under each page.
   const box = $('gaps');
@@ -677,7 +720,7 @@ function showStats() {
       const k = 1000 / (now - t);
       const wait = events ? (lag / events).toFixed(1) + ' ms' : '–';
       const ahead = last?.getPredictedEvents ? last.getPredictedEvents().length : 'no';
-      $('stats').textContent = `Screen    ${Math.round(frames * k)} per second\nPencil    ${Math.round(samples * k)} points per second\nWait      ${wait}\nPressure  ${last ? last.pressure.toFixed(2) : '–'}\nAhead     ${ahead}`;
+      $('stats').textContent = `Screen    ${Math.round(frames * k)} per second\nPencil    ${Math.round(samples * k)} points per second\nWait      ${wait}\nPressure  ${last ? last.pressure.toFixed(2) : '–'}\nAhead     ${ahead}\nTouch     ${surface.touchNote ?? '–'}`;
       t = now; samples = events = frames = lag = 0;
     }
     requestAnimationFrame(tick);
@@ -711,5 +754,9 @@ try {
   if (last) await library.open(last); else await library.show();
 } catch { toast('The saved lessons could not be opened.', 8000); }
 if (location.hash === '#debug') Object.assign(window, { opts, surface, keeper, library, media, instruments });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const had = navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => had && toast('A new version is ready. It opens the next time you close and reopen the app.', 7000));
+}
 setTimeout(() => keepOffline(() => surface.idle && !document.hidden).catch(() => {}), 8000);

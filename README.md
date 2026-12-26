@@ -13,6 +13,7 @@ Handwriting app for iPad and Apple Pencil. Plain HTML, CSS and JavaScript with n
 - `js/library.js`, `js/lessons.js`, `js/store.js`: lesson list, saving, device storage
 - `js/assets.js`: pictures and PDF pages as bitmaps
 - `js/export.js`, `js/backup.js`: PDF for sharing, backup file
+- `js/paper.js`: choosing the paper
 - `js/equation.js`: typed equations
 - `js/reader.js`: loads the handwriting recogniser when needed, keeps it for offline use, reads pages for search
 - `js/recognise/`: the handwriting recogniser, with its own README. Files over 5 MB are split into numbered pieces, which `worker.js` joins

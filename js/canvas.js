@@ -19,7 +19,9 @@ export const A4 = { w: 794, h: 1123 };
 const GAP = 44, EDGE = 14;
 const WIDTH_STEP = 0.12;
 const HOLD_MS = 480;
-const FINGER_MAX = 60; // a contact wider than this (CSS px) is a palm, not a fingertip
+// Just after writing, a contact wider than this (CSS px) is a palm. At other times size says nothing:
+// Safari on iPad reports 42 px for a light fingertip and over 80 for a flat one.
+const PALM = 100;
 
 // How each pen turns pressure, direction and tilt into thickness.
 //   press: how strongly pressure counts, compared with the pressure setting
@@ -109,6 +111,12 @@ export class Surface {
     this.select(null); this.commit(this.pages.filter((_, k) => k !== i));
     this.clampView(); this.redraw();
   }
+  /** Change the paper on some pages; PDF pages keep their own. */
+  setPaper(paper, which = () => true) {
+    this.select(null);
+    this.commit(this.pages.map((p, k) => (which(k) && !p.pdf && p.paper !== paper ? { ...p, paper } : p)));
+    this.redraw();
+  }
   updatePage(i, change) {
     this.select(null);
     this.commit(this.pages.map((p, k) => (k === i ? { ...p, ...change } : p)));
@@ -138,6 +146,8 @@ export class Surface {
     if (mid) { this.view.y = this.inset - mid[1] * this.view.s; this.clampView(); this.redraw(); }
   }
   fitScale() { return (this.W - EDGE * 2) / this.docW; }
+  /** How far in the page is, where 1 fits the width. */
+  get zoom() { return this.view.s / Math.min(this.fitScale(), 2); }
   fit() {
     const at = this.current ?? 0;
     this.view.s = Math.min(this.fitScale(), 2);
@@ -145,8 +155,9 @@ export class Surface {
     this.goTo(Math.min(at, this.pages.length - 1));
   }
   goTo(i) { this.stopGlide(); this.view.y = this.inset + EDGE - this.tops[i] * this.view.s; this.clampView(); this.redraw(); }
-  zoomTo(s) {
-    const cx = this.W / 2, cy = (this.H + this.inset) / 2, [dx, dy] = this.toDoc(cx, cy);
+  zoomTo(s, cx = this.W / 2, cy = (this.H + this.inset) / 2) {
+    s = Math.max(Math.min(0.4, this.fitScale()), Math.min(8, s));
+    const [dx, dy] = this.toDoc(cx, cy);
     this.view = { s, x: cx - dx * s, y: cy - dy * s };
     this.clampView(); this.redraw();
   }
@@ -157,7 +168,7 @@ export class Surface {
     const w = this.docW * v.s, h = this.docH * v.s;
     v.x = w + EDGE * 2 <= this.W ? (this.W - w) / 2 : Math.min(EDGE, Math.max(this.W - w - EDGE, v.x));
     const top = this.inset + EDGE;
-    v.y = Math.min(top, Math.max(Math.min(top, this.H - h - 60), v.y));
+    v.y = Math.min(top, Math.max(Math.min(top, this.H * 0.6 - h), v.y));
     const mid = this.toDoc(0, (this.H + this.inset) / 2)[1];
     this.current = this.pageAtY(mid);
     this.on.view();
@@ -262,7 +273,10 @@ export class Surface {
   }
   /** Selection box in screen coordinates, for placing the button strip. */
   selScreenBox() {
-    const i = this.selPage(), b = this.selBox(), { s, x, y } = this.view, L = this.left(i), T = this.tops[i];
+    return this.screenBox(this.selPage(), this.selBox());
+  }
+  screenBox(i, b) {
+    const { s, x, y } = this.view, L = this.left(i), T = this.tops[i];
     return { x0: x + (b.x0 + L) * s, y0: y + (b.y0 + T) * s, x1: x + (b.x1 + L) * s, y1: y + (b.y1 + T) * s };
   }
   editSelection(fn) {
@@ -292,7 +306,21 @@ export class Surface {
     on('contextmenu', e => e.preventDefault());
     // Stops Scribble, the magnifier and page zoom from swallowing quick strokes.
     for (const n of ['touchstart', 'touchmove', 'touchend']) on(n, e => { if (e.cancelable) e.preventDefault(); });
-    for (const n of ['gesturestart', 'gesturechange']) document.addEventListener(n, e => e.preventDefault(), { passive: false });
+    // When no finger is left on the glass, forget any whose lift was never reported (a system swipe can take it).
+    const lost = () => { this.fingers.clear(); this.ignored.clear(); this.pan = null; };
+    let touches = 0;
+    for (const n of ['touchstart', 'touchend', 'touchcancel']) {
+      on(n, e => { touches = e.touches.length; if (!touches) setTimeout(() => { if (!touches && this.act?.type !== 'touch') lost(); }, 100); });
+    }
+    addEventListener('visibilitychange', () => { if (document.hidden) lost(); }, true);
+    let from = null; // pinching on a Mac trackpad in Safari
+    for (const n of ['gesturestart', 'gesturechange']) {
+      document.addEventListener(n, e => {
+        e.preventDefault();
+        if (navigator.maxTouchPoints || this.act || !h.contains(e.target)) return;
+        if (n === 'gesturestart') from = this.view.s; else if (from) this.zoomTo(from * e.scale, e.clientX, e.clientY);
+      }, { passive: false });
+    }
     window.addEventListener('resize', () => this.resize());
     // iPadOS can throw away canvas contents while the app is in the background.
     for (const n of ['visibilitychange', 'pageshow']) addEventListener(n, () => document.hidden || this.later(), true);
@@ -304,7 +332,17 @@ export class Surface {
     const typing = document.activeElement?.tagName === 'TEXTAREA';
     if (document.activeElement !== document.body) document.activeElement?.blur?.();
     if (typing) return;
-    if (e.pointerType === 'touch' && !(this.opts.finger && !this.penSeen)) return this.fingerDown(e);
+    if (e.pointerType === 'touch') {
+      if (!this.opts.finger || this.penSeen || this.fingers.size) return this.fingerDown(e);
+      // Drawing with a finger: a second finger soon after the first means scroll or zoom, not draw.
+      if (this.act?.type === 'touch') {
+        if (performance.now() - this.act.t0 > 600) { this.ignored.add(e.pointerId); return; }
+        const { id, screen } = this.act;
+        this.abandon();
+        this.fingers.set(id, { x: screen[0], y: screen[1] });
+        return this.fingerDown(e);
+      }
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.pointerType === 'pen') this.penSeen = true;
     if (this.act) this.up({ pointerId: this.act.id, type: 'pointerup' });
@@ -320,7 +358,7 @@ export class Surface {
     }
     this.lastPen = performance.now();
     const page = this.pageAtY(this.toDoc(e.clientX, e.clientY)[1]);
-    const act = { id: e.pointerId, page, type: e.pointerType, sx: e.clientX, sy: e.clientY };
+    const act = { id: e.pointerId, page, type: e.pointerType, sx: e.clientX, sy: e.clientY, screen: [e.clientX, e.clientY], t0: performance.now() };
     const p = this.toPage(page, e.clientX, e.clientY);
     act.from = act.to = p;
     this.act = act;
@@ -350,6 +388,7 @@ export class Surface {
     const act = this.act;
     if (!act || act.id !== e.pointerId) return;
     this.lastPen = performance.now();
+    act.screen = [e.clientX, e.clientY];
     let events = e.getCoalescedEvents?.() ?? [];
     if (!events.length) events = [e];
     if (act.kind === 'tool') { this.tools.move(act.id, e.clientX, e.clientY); return; }
@@ -372,6 +411,17 @@ export class Surface {
         }
     }
     this.on.stats?.(e, events.length);
+  }
+
+  /** Drop what is being drawn, as if it had never started. */
+  abandon() {
+    const { act } = this;
+    clearTimeout(act.hold);
+    this.act = null; this.lastPen = -1e9;
+    if (act.kind === 'ink') this.inkRelease();
+    if (act.kind === 'tool') this.tools.end(act.id);
+    if (act.guide) this.tools.say(null);
+    this.clearTop(); this.redraw();
   }
 
   up(e) {
@@ -549,6 +599,32 @@ export class Surface {
     }
     if (this.stale) this.redraw();
     else if (tool === 'hl' || look.dash) this.paint(page, item);
+    const inside = tool === 'pen' && this.opts.ring && !act.guide && this.ringed(act);
+    if (inside) this.on.ring({ page: this.pages[page].id, ring: item.id, ids: inside });
+  }
+
+  /** Ids of the writing inside a loop just drawn around it, or null if this was not such a loop. */
+  ringed({ pts: P, page }) {
+    const n = P.length, b = strokeBox(P), w = b.x1 - b.x0, h = b.y1 - b.y0, s = this.view.s;
+    if (Math.max(w, h) * s < 70 || Math.min(w, h) * s < 24) return null;
+    if (Math.hypot(P[0] - P[n - 3], P[1] - P[n - 2]) > 0.3 * Math.max(w, h)) return null;
+    let long = 0;
+    const loop = [[P[0], P[1]]];
+    for (let i = 3; i < n; i += 3) { long += Math.hypot(P[i] - P[i - 3], P[i + 1] - P[i - 2]); loop.push([P[i], P[i + 1]]); }
+    if (long < 1.7 * Math.max(w, h) || long > 3.2 * (w + h)) return null;
+    const ids = this.pages[page].items.slice(0, -1).filter(it => {
+      if (it.t !== 's' || it.tool !== 'pen') return false;
+      const q = boxOf(it);
+      return q.x0 > b.x0 && q.x1 < b.x1 && q.y0 > b.y0 && q.y1 < b.y1 && lassoHits(it, loop);
+    }).map(it => it.id);
+    return ids.length > 1 ? ids : null; // a single stroke inside is more likely a ringed digit or a diagram
+  }
+  /** Turn the loop into a selection of what it went around. */
+  useRing({ page, ring, ids }) {
+    const i = this.pages.findIndex(p => p.id === page);
+    if (i < 0) return;
+    this.commit(this.withItems(i, this.pages[i].items.filter(it => it.id !== ring)));
+    this.redraw(); this.select({ page, ids: new Set(ids) });
   }
 
   /** Ids of the strokes a scribble was drawn over, or null if it is ordinary writing. */
@@ -742,7 +818,9 @@ export class Surface {
   fingerDown(e) {
     // Touches that start while the Pencil is writing, or just after, are the hand
     // resting on the glass. They stay ignored until they lift.
-    const resting = this.act || performance.now() - this.lastPen < 350 || Math.max(e.width, e.height) > FINGER_MAX;
+    const since = performance.now() - this.lastPen, wide = Math.round(Math.max(e.width, e.height));
+    const resting = this.act || since < 350 || (since < 1000 && wide > PALM);
+    this.touchNote = `${wide} wide, ${resting ? 'ignored as a hand' : `finger ${Math.min(2, this.fingers.size + 1)}`}`;
     const part = !this.act && this.tools.grabs(e.clientX, e.clientY, true);
     if (part) { this.host.setPointerCapture?.(e.pointerId); this.tools.start(e.pointerId, e.clientX, e.clientY, part); return; }
     if (resting || this.fingers.size >= 2) { this.ignored.add(e.pointerId); return; }
@@ -792,7 +870,7 @@ export class Surface {
   }
   /** The Pencil has landed: anything the hand was doing a moment ago was an accident. */
   dropFingers() {
-    if (this.pan?.started && performance.now() - this.pan.t0 < 500) { this.view = this.pan.origin; this.clampView(); this.redraw(); }
+    if (this.pan?.started && performance.now() - this.pan.t0 < 900) { this.view = this.pan.origin; this.clampView(); this.redraw(); }
     for (const id of this.fingers.keys()) this.ignored.add(id);
     this.fingers.clear(); this.pan = null;
     if (this.frame) this.redraw();

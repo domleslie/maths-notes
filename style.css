@@ -37,7 +37,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 #sizes i { width: 22px; height: var(--h); border-radius: 9px; background: var(--quiet); }
 #sizes button[aria-pressed=true] { background: var(--tint); }
 #sizes button[aria-pressed=true] i { background: var(--accent); }
-@media (max-width: 860px) {
+@media (max-width: 1010px) {
   .bar-row { gap: 3px; }
   #sizes button:not([aria-pressed=true]) { display: none; }
   .group + .group:not(.end) { padding-left: 5px; }
@@ -80,8 +80,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 .range { display: grid; grid-template-columns: auto 1fr auto 1fr; align-items: center; gap: 6px; margin: 4px 10px; color: var(--quiet); }
 .tip { margin: 4px 10px 8px; font-size: 13px; color: var(--quiet); }
 
-#strip { display: flex; padding: 3px; }
-#strip button { min-height: 40px; padding: 0 13px; font-size: 14px; }
+#strip, #ring { display: flex; padding: 3px; }
+#strip button, #ring button { min-height: 40px; padding: 0 13px; font-size: 14px; }
 #strip .danger { color: #b42318; }
 #stats { right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); padding: 9px 13px; font: 12px/1.6 ui-monospace, Menlo, monospace; white-space: pre; pointer-events: none; }
 #toast {
@@ -102,9 +102,24 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 .preview { height: 66px; display: grid; place-items: center; }
 .dot { width: var(--h); height: var(--h); border-radius: 50%; background: var(--c); }
 .field { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 6px; margin: 5px 10px; font-size: 14px; color: var(--quiet); }
-@media (max-width: 860px) { #bar { padding-left: 4px; padding-right: 4px; } #bar .bar-row button { width: 37px; } #bar .bar-row #page { width: auto; } }
+@media (max-width: 1010px) { #bar { padding-left: 4px; padding-right: 4px; } #bar .bar-row button { width: 37px; } #bar .bar-row #page { width: auto; } }
 
-#favs { display: flex; gap: 4px; height: 42px; padding-bottom: 6px; overflow-x: auto; touch-action: pan-x; }
+.row2 { display: flex; align-items: center; }
+/* Narrower than an iPad mini, as in Split View: everything stays on screen, on more rows. */
+@media (max-width: 743px) { .bar-row, .row2 { flex-wrap: wrap; height: auto; } #favs { max-width: 100%; } }
+#view { display: flex; flex: none; margin-left: auto; padding: 0 0 6px 8px; color: var(--quiet); }
+#bar #view button { width: 40px; height: 36px; font-size: 20px; }
+#bar #view #paper { width: auto; padding: 0 12px; display: flex; align-items: center; gap: 6px; font-size: 14px; }
+#bar #view #paper svg { width: 21px; height: 21px; }
+#bar #view #page { width: auto; padding: 0 12px; font-size: 14px; }
+#bar #view #zoomfit { width: 52px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.papers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 2px 6px 8px; }
+.papers button { padding: 5px 5px 6px; font-size: 13px; }
+.papers canvas { display: block; width: 100%; margin-bottom: 4px; background: #fff; border-radius: 5px; box-shadow: 0 0 0 1px #c4ccd4; }
+.papers button[aria-pressed=true] { background: var(--tint); color: var(--accent); }
+.papers button[aria-pressed=true] canvas { box-shadow: 0 0 0 2px var(--accent); }
+.line.top { align-items: start; }
+#favs { display: flex; flex: 0 1 auto; min-width: 0; gap: 4px; height: 42px; padding-bottom: 6px; overflow-x: auto; touch-action: pan-x; }
 #bar #favs button { width: 50px; height: 36px; }
 #bar #favs svg { width: 38px; height: 24px; }
 #bar #favs button[aria-pressed=true] { background: var(--tint); }

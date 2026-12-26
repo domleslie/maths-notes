@@ -5,6 +5,7 @@ import { newLesson, today } from './lessons.js';
 import { newPage } from './canvas.js';
 import { openPdf } from './assets.js';
 import { uid } from './geometry.js';
+import { paperPicker } from './paper.js';
 import { searchPage } from './reader.js';
 import { makeBackup, restoreBackup } from './backup.js';
 
@@ -144,6 +145,9 @@ export class Library {
     };
     const f = { cls: input('cls', 'Class', { placeholder: 'Grade 10A' }), topic: input('topic', 'Topic', { placeholder: 'Quadratics' }), title: input('title', 'Title', { placeholder: 'Optional' }), date: input('date', 'Date', { type: 'date' }) };
     const value = () => ({ cls: f.cls.el.value.trim(), topic: f.topic.el.value.trim(), title: f.title.el.value.trim(), date: f.date.el.value || today() });
+    let paper = this.hooks.paper();
+    const papers = make('div', {}), pick = v => { paper = v; papers.replaceChildren(paperPicker(v, pick)); };
+    pick(paper);
     const go = make('button', { className: 'main', textContent: lesson ? 'Save' : 'Create', tap: async () => {
       go.disabled = true;
       try {
@@ -155,7 +159,7 @@ export class Library {
         } else {
           if (file) go.textContent = 'Opening…';
           const l = newLesson(value());
-          const pages = file ? await pdfPages(file, l.id) : [newPage(this.hooks.paper())];
+          const pages = file ? await pdfPages(file, l.id) : [newPage(paper)];
           await this.hooks.create(l, pages);
           close(); await this.open(l);
         }
@@ -169,6 +173,7 @@ export class Library {
     } });
     const close = sheet(lesson ? 'Lesson details' : file ? 'Open PDF' : 'New lesson', [
       f.cls.row, f.cls.chips, f.topic.row, f.topic.chips, f.title.row, f.date.row,
+      lesson || file ? null : make('div', { className: 'line top' }, 'Paper', papers),
     ], [remove, go]);
   }
 
