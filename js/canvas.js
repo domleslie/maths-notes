@@ -197,6 +197,13 @@ export class Surface {
     this.view = { s, x: cx - dx * s, y: cy - dy * s };
     this.clampView(); this.redraw();
   }
+  /** Scrolls just enough to show an item. */
+  reveal(i, it) {
+    this.stopGlide();
+    const top = (this.tops[i] + it.y) * this.view.s + this.view.y, over = top + it.h * this.view.s + 16 - (this.H - this.foot), under = this.inset + 12 - top;
+    if (over > 0) this.view.y -= Math.min(over, -under); else if (under > 0) this.view.y += under; else return;
+    this.clampView(); this.redraw();
+  }
   clampView() {
     const v = this.view;
     v.s = Math.max(Math.min(0.4, this.fitScale()), Math.min(8, v.s));
@@ -401,6 +408,7 @@ export class Surface {
     const p = this.toPage(page, X(e), Y(e));
     act.from = act.to = p;
     this.act = act;
+    if (this.takeHold(act, p, 15)) return;
     // With any other tool the Pencil writes, even on top of a selected graph.
     if (this.sel && this.opts.tool === 'lasso' && this.grabSelection(act, p)) return;
     if (this.sel) this.select(null);
@@ -427,6 +435,15 @@ export class Surface {
     const r = this.frame0.getBoundingClientRect();
     corner.x = r.left; corner.y = r.top;
     if (!this.act && (this.frame0.clientWidth !== this.W || this.frame0.clientHeight !== this.H)) this.resize();
+  }
+
+  /** Something on the page that can be dragged by itself, such as the point of a tangent. */
+  takeHold(act, p, reach) {
+    if (this.opts.tool === 'eraser' || this.opts.tool === 'laser') return false;
+    act.grab = this.on.grab?.(act.page, p, reach / this.view.s);
+    if (!act.grab) return false;
+    act.kind = 'grab'; act.guide = null;
+    return true;
   }
 
   /** Page position of an event, following a ruler or compass edge if the stroke started on one. */
@@ -465,6 +482,7 @@ export class Surface {
         for (const c of events) act.poly.push(this.toPage(act.page, X(c), Y(c)));
         this.drawLasso(act); break;
       case 'edge': this.drawEdge(act); break;
+      case 'grab': act.grab.move(...act.to); break;
       case 'laser': this.shine(act.page, events); break;
       case 'shape': this.dragShape(act); break;
       case 'cover':
@@ -484,6 +502,7 @@ export class Surface {
     clearTimeout(act.hold);
     this.act = null; this.lastPen = -1e9;
     if (act.kind === 'ink') this.inkRelease();
+    if (act.kind === 'grab') act.grab.end();
     if (act.kind === 'tool') this.tools.end(act.id);
     if (act.guide) this.tools.say(null);
     this.clearTop(); this.redraw();
@@ -503,7 +522,7 @@ export class Surface {
     if (act.tap && Math.hypot(act.to[0] - act.from[0], act.to[1] - act.from[1]) * this.view.s < 6 && !(act.pts && strokeSpan(act.pts) * this.view.s > 6)) {
       if (act.kind === 'ink') this.inkRelease();
       act.done = true; this.clearTop(); this.redraw();
-      this.on.tap(act.page, act.tap);
+      this.on.tap(act.page, act.tap, act.from);
       return;
     }
     const { page } = act, items = this.pages[page].items;
@@ -513,6 +532,7 @@ export class Surface {
         if (act.items !== items) this.commit(this.withItems(page, act.items), act.before);
         this.clearTop(); if (this.frame) this.redraw(); break;
       case 'lasso': this.lassoEnd(act); break;
+      case 'grab': act.grab.end(); break;
       case 'edge':
       case 'shape': {
         this.clearTop();
@@ -896,6 +916,11 @@ export class Surface {
     this.touchNote = `${wide} wide, ${resting ? 'ignored as a hand' : `finger ${Math.min(2, this.fingers.size + 1)}`}`;
     const part = !this.act && this.tools.grabs(X(e), Y(e), true);
     if (part) { this.host.setPointerCapture?.(e.pointerId); this.tools.start(e.pointerId, X(e), Y(e), part); return; }
+    if (!resting && !this.fingers.size) {
+      const page = this.pageAtY(this.toDoc(X(e), Y(e))[1]), at = this.toPage(page, X(e), Y(e));
+      const act = { id: e.pointerId, page, type: 'touch', sx: X(e), sy: Y(e), screen: [X(e), Y(e)], t0: performance.now(), from: at, to: at };
+      if (this.takeHold(act, at, 26)) { this.host.setPointerCapture?.(e.pointerId); this.act = act; return; }
+    }
     if (resting || this.fingers.size >= 2) { this.ignored.add(e.pointerId); return; }
     this.stopGlide();
     this.host.setPointerCapture?.(e.pointerId);
@@ -936,7 +961,7 @@ export class Surface {
       if (p.started && p.n === 1 && performance.now() - p.lt < 60) this.glide(p.v);
       else if (!p.started && p.n === 1 && e.type === 'pointerup') {
         const i = this.pageAtY(this.toDoc(...p.at)[1]), hit = tapTarget(this.pages[i].items, ...this.toPage(i, ...p.at));
-        if (hit) this.on.tap(i, hit); else if (!this.penSeen) this.on.hint();
+        if (hit) this.on.tap(i, hit, this.toPage(i, ...p.at)); else if (!this.penSeen) this.on.hint();
       }
       this.pan = null;
     } else this.beginPan();

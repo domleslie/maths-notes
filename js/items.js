@@ -3,11 +3,13 @@
 //   text:    { t:'x', text, c, size }
 //   equation: { t:'e', src, c, size }
 //   video:   { t:'v', file, poster? } or { t:'v', yt: YouTube id }
-//   cover:   { t:'k', open? }  hides whatever is under it until tapped
+//   cover:   { t:'k', open?, set?, n? }  hides whatever is under it until tapped; covers of one set open in order of n
+//   tool:    { t:'w', kind, … }  drawn by the module js/<kind>.js, see PLUGINS.md
 import { drawStroke } from './geometry.js';
 import { drawGraph } from './graph.js';
 import { picture } from './assets.js';
 import { drawEquation } from './equation.js';
+import { drawExtra, extra } from './extras.js';
 
 export const LINE = 1.35;
 const font = size => `${size}px -apple-system, system-ui, sans-serif`;
@@ -41,6 +43,7 @@ const draw = {
   s: drawStroke,
   g: drawGraph,
   e: drawEquation,
+  w: drawExtra,
   i(c, it) {
     const img = picture(it.file);
     if (img) c.drawImage(img, it.x, it.y, it.w, it.h);
@@ -64,6 +67,11 @@ const draw = {
   },
   k(c, it) {
     const t = coverTab(it);
+    if (it.open && it.set) { // a step already shown: only a small mark to hide it again
+      c.strokeStyle = '#c3ccd4'; c.lineWidth = 1.6; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(t.x + 9, t.y + 15); c.lineTo(t.x + 14, t.y + 10); c.lineTo(t.x + 19, t.y + 15); c.stroke();
+      return;
+    }
     if (it.open) {
       c.strokeStyle = '#8b98a5'; c.lineWidth = 1; c.setLineDash([5, 4]);
       c.strokeRect(it.x, it.y, it.w, it.h); c.setLineDash([]);
@@ -76,7 +84,7 @@ const draw = {
     c.strokeStyle = '#d9b246'; c.lineWidth = 1.2; c.strokeRect(it.x, it.y, it.w, it.h);
     if (it.h > 24 && it.w > 110) {
       c.font = font(Math.min(15, it.h * 0.5)); c.fillStyle = '#6b5312'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText('Tap to reveal', it.x + it.w / 2, it.y + it.h / 2);
+      c.fillText(it.set ? `Step ${it.n}` : 'Tap to reveal', it.x + it.w / 2, it.y + it.h / 2);
     }
   },
 };
@@ -90,5 +98,5 @@ export function tapTarget(items, x, y) {
     const it = items[i];
     if (it.t === 'k' && inside(it.open ? coverTab(it) : it)) return it;
   }
-  return items.findLast(it => { if (it.t !== 'v') return false; const s = playSpot(it); return Math.hypot(x - s.x, y - s.y) <= s.r; }) ?? null;
+  return items.findLast(it => { if (it.t === 'w') return inside(it) && extra(it.kind)?.hit?.(it, x, y); if (it.t !== 'v') return false; const s = playSpot(it); return Math.hypot(x - s.x, y - s.y) <= s.r; }) ?? null;
 }

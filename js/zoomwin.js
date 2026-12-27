@@ -49,7 +49,7 @@ export class ZoomWindow {
       tool: { get: () => (WRITES.includes(self.opts.tool) ? self.opts.tool : 'pen') }, ring: { value: false },
     }), {
       ...this.on, change() {}, select() {}, ring() {}, view: () => this.draw(),
-      tap: (i, it) => { this.on.tap(i, it); this.sync(); },
+      tap: (...a) => { this.on.tap(...a); this.sync(); }, grab: () => null,
     }, NO_TOOLS, $('stage'));
     lens.fitScale = () => 0.4;
     lens.fit = () => lens.clampView();

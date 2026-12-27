@@ -303,3 +303,10 @@ textarea { position: fixed; z-index: 4; margin: 0; padding: 0; border: 0; outlin
 #lens { position: fixed; z-index: 1; border: 2px solid var(--accent); border-radius: 4px; pointer-events: none; }
 #lens button { position: absolute; right: -2px; bottom: -38px; width: 48px; height: 38px; display: grid; place-items: center; background: var(--accent); color: var(--on); border-radius: 0 0 10px 10px; pointer-events: auto; touch-action: none; }
 #lens svg { width: 22px; height: 22px; }
+
+/* Lesson tools */
+#pop .chips button[aria-pressed] { font-family: inherit; }
+.tool-panel { max-width: calc(100% - 16px); touch-action: none; }
+.tool-panel header { display: flex; align-items: center; justify-content: space-between; padding-left: 14px; cursor: grab; touch-action: none; }
+.tool-panel header button { width: 44px; height: 44px; font-size: 22px; color: var(--quiet); }
+.tool-panel .inside { padding: 0 12px 12px; max-height: calc(100vh - 200px); overflow: auto; touch-action: pan-y; }

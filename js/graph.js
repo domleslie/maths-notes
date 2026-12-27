@@ -1,8 +1,11 @@
 import { parseFormula } from './formula.js';
 import { uid } from './geometry.js';
 import { CHARTS, drawChart } from './charts.js';
+import { zeros, turns, slope, area, show, pair, lineText } from './analyse.js';
 
 // graph: { id, t:'g', x, y, w, h, x0, x1, xs, y0, y1, ys, even, deg?, line?, fns:[{ e, c }], vars?:{ a: 1 } }
+//   marks?:{ roots, turns, cross, yint }: points to point at; tan?:{ x, i }: tangent to function i; area?:{ a, b, i, how }: shading
+//   dots?:[{ x, y, c }]: points from a table of values
 //   xs, ys: spacing of the numbers; even: x and y units are the same size; line: number line
 
 export const PRESETS = {
@@ -133,6 +136,7 @@ export function drawGraph(ctx, g) {
 
     // Curves
     ctx.beginPath(); ctx.rect(l, t, r - l, b - t); ctx.clip();
+    shadeArea(ctx, g, X, Y, kx);
     ctx.lineWidth = 2.4; ctx.lineCap = 'round';
     for (const { e, c } of g.fns) {
       const p = formula(e, !!g.deg, g.vars);
@@ -143,6 +147,7 @@ export function drawGraph(ctx, g) {
       else plot(ctx, p.f, g, X, Y, kx);
       ctx.stroke();
     }
+    drawMarks(ctx, g, X, Y, { l, r, t, b });
   }
   ctx.restore();
 }
@@ -160,6 +165,121 @@ function plot(ctx, f, g, X, Y, kx) {
     if (drawing && !jump) ctx.lineTo(X(x), Y(y)); else ctx.moveTo(X(x), Y(y));
     drawing = true;
   }
+}
+
+// ---------- pointing at things on a curve ----------
+
+/** The function with this number, or null if it is a vertical line or cannot be read. */
+export function curve(g, i) { const fn = g.fns[i], p = fn && formula(fn.e, !!g.deg, g.vars); return p?.f ?? null; }
+
+const found = new WeakMap(); // graph → its points, worked out once
+export function points(g) {
+  if (found.has(g)) return found.get(g);
+  const out = [], m = g.marks ?? {}, fs = g.fns.map(fn => ({ c: fn.c, p: formula(fn.e, !!g.deg, g.vars) })), inside = y => y >= g.y0 && y <= g.y1;
+  const add = (x, y, c) => { if (Number.isFinite(y) && inside(y) && !out.some(o => Math.abs(o.x - x) < (g.x1 - g.x0) / 500 && Math.abs(o.y - y) < (g.y1 - g.y0) / 500)) out.push({ x, y, c }); };
+  fs.forEach(({ c, p }, i) => {
+    if (!p) return;
+    if (p.f) {
+      if (m.turns) for (const q of turns(p.f, g.x0, g.x1)) add(q.x, q.y, c);
+      if (m.roots) for (const x of zeros(p.f, g.x0, g.x1)) add(x, 0, c);
+      if (m.yint && g.x0 <= 0 && g.x1 >= 0) add(0, p.f(0), c);
+    } else if (m.roots) add(p.vertical, 0, c);
+    if (m.cross) for (const { p: q } of fs.slice(i + 1)) {
+      if (!q || (!p.f && !q.f)) continue;
+      if (p.f && q.f) for (const x of zeros(v => p.f(v) - q.f(v), g.x0, g.x1)) add(x, p.f(x), '#1f2a37');
+      else { const x = p.f ? q.vertical : p.vertical; if (x >= g.x0 && x <= g.x1) add(x, (p.f ?? q.f)(x), '#1f2a37'); }
+    }
+  });
+  found.set(g, out);
+  return out;
+}
+
+/** Handles that can be dragged along the graph: [{ part, x, y }] in graph units. */
+export function handles(g) {
+  if (g.t !== 'g' || g.chart || g.line) return [];
+  const out = [], f = g.tan && curve(g, g.tan.i ?? 0);
+  if (f) { const y = f(g.tan.x); if (y >= g.y0 && y <= g.y1) out.push({ part: 'tan', x: g.tan.x, y }); }
+  if (g.area && !['up', 'down'].includes(g.area.how)) for (const k of ['a', 'b']) out.push({ part: k, x: g.area[k], y: Math.min(Math.max(0, g.y0), g.y1) });
+  return out;
+}
+/** The graph after a handle is dragged to x. */
+export function dragHandle(g, part, x) {
+  const step = g.xs / 20, v = Math.min(g.x1, Math.max(g.x0, +(Math.round(x / step) * step).toFixed(6)));
+  return part === 'tan' ? { ...g, tan: { ...g.tan, x: v } } : { ...g, area: { ...g.area, [part]: v } };
+}
+
+function shadeArea(ctx, g, X, Y, kx) {
+  const { area: s } = g, i = s?.i ?? 0, f = s && curve(g, i);
+  if (!f) return;
+  const half = s.how === 'up' || s.how === 'down', other = s.how === 'curve' ? curve(g, g.fns.findIndex((_, k) => k !== i && curve(g, k))) : null;
+  const a = half ? g.x0 : Math.min(s.a, s.b), b = half ? g.x1 : Math.max(s.a, s.b), range = g.y1 - g.y0;
+  const keep = y => Math.max(g.y0 - range, Math.min(g.y1 + range, y)), edge = half ? () => (s.how === 'up' ? g.y1 : g.y0) : other ?? (() => 0);
+  const n = Math.max(2, Math.ceil((b - a) * kx / 1.5));
+  ctx.save(); ctx.fillStyle = g.fns[i].c; ctx.globalAlpha = 0.2;
+  ctx.beginPath();
+  for (let k = 0; k < n; k++) {
+    // Thin upright slices, so gaps and asymptotes need no special care.
+    const x0 = a + (b - a) * k / n, x1 = a + (b - a) * (k + 1) / n, p = f(x0), q = f(x1), u = edge(x0), v = edge(x1);
+    if (![p, q, u, v].every(Number.isFinite) || (p > g.y1 && q < g.y0) || (p < g.y0 && q > g.y1)) continue;
+    if (half && ((s.how === 'up' && p > g.y1 && q > g.y1) || (s.how === 'down' && p < g.y0 && q < g.y0))) continue;
+    ctx.moveTo(X(x0), Y(keep(p))); ctx.lineTo(X(x1) + 0.3, Y(keep(q))); ctx.lineTo(X(x1) + 0.3, Y(keep(v))); ctx.lineTo(X(x0), Y(keep(u))); ctx.closePath();
+  }
+  ctx.fill(); ctx.restore();
+}
+/** The size of the shaded area, or null if there is none to give. */
+export function shadedArea(g) {
+  const { area: s } = g, i = s?.i ?? 0, f = s && curve(g, i);
+  if (!f || s.how === 'up' || s.how === 'down') return null;
+  const other = s.how === 'curve' ? curve(g, g.fns.findIndex((_, k) => k !== i && curve(g, k))) : null;
+  return area(f, other ?? (() => 0), Math.min(s.a, s.b), Math.max(s.a, s.b));
+}
+
+function drawMarks(ctx, g, X, Y, { l, r, t, b }) {
+  const size = Math.max(11, Math.min(15, g.w / 30)), taken = [];
+  ctx.font = `600 ${size}px -apple-system, system-ui, sans-serif`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  /** Writes next to a point, on the side where there is room. */
+  const say = (s, x, y, c) => {
+    const w = ctx.measureText(s).width, h = size * 1.2, m = 8;
+    const spots = [[x + m, y - m - h / 2], [x - m - w, y - m - h / 2], [x + m, y + m + h / 2], [x - m - w, y + m + h / 2], [x - w / 2, y - m - h * 1.4], [x - w / 2, y + m + h * 1.4]];
+    const bad = ([u, v]) => Math.max(0, l + 2 - u) * 9 + Math.max(0, u + w + 2 - r) * 9 + Math.max(0, t - v + h / 2) * 9 + Math.max(0, v + h / 2 - b) * 9
+      + taken.reduce((q, o) => q + Math.max(0, Math.min(u + w, o[2]) - Math.max(u, o[0])) * Math.max(0, Math.min(v + h / 2, o[3]) - Math.max(v - h / 2, o[1])), 0);
+    const [u, v] = spots.reduce((p, q) => (bad(q) < bad(p) ? q : p));
+    taken.push([u, v - h / 2, u + w, v + h / 2]);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.strokeText(s, u, v);
+    ctx.fillStyle = c; ctx.fillText(s, u, v);
+  };
+  const dot = (x, y, c, big) => {
+    ctx.beginPath(); ctx.arc(x, y, big ? 7 : 4.5, 0, 7);
+    ctx.fillStyle = c; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = big ? 2.4 : 1.5; ctx.stroke();
+  };
+  const f = g.tan && curve(g, g.tan.i ?? 0), marks = points(g);
+  for (const q of [...marks, ...(g.dots ?? [])]) taken.push([X(q.x) - 5, Y(q.y) - 5, X(q.x) + 5, Y(q.y) + 5]);
+  for (const q of g.dots ?? []) dot(X(q.x), Y(q.y), q.c);
+  if (f) {
+    const { x } = g.tan, y = f(x), m = slope(f, x);
+    if (Number.isFinite(m)) {
+      ctx.strokeStyle = '#d9480f'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(g.x0), Y(y + m * (g.x0 - x))); ctx.lineTo(X(g.x1), Y(y + m * (g.x1 - x))); ctx.stroke();
+    }
+    dot(X(x), Y(y), '#d9480f', true);
+    if (y >= g.y0 && y <= g.y1 && g.tan.label !== false) say(Number.isFinite(m) ? `m = ${show(m, Math.abs(m) < 0.1 ? 4 : 2)}` : 'no tangent here', X(x), Y(y), '#d9480f');
+  }
+  for (const q of marks) dot(X(q.x), Y(q.y), q.c);
+  for (const q of marks) say(pair(q.x, q.y, g.deg), X(q.x), Y(q.y), q.c);
+  for (const h of handles(g)) if (h.part !== 'tan') {
+    dot(X(h.x), Y(h.y), g.fns[g.area.i ?? 0].c, true);
+  }
+  const A = g.area && g.area.label !== false ? shadedArea(g) : null;
+  if (A !== null && Number.isFinite(A)) {
+    const mid = (g.area.a + g.area.b) / 2, k = curve(g, g.area.i ?? 0)(mid);
+    say(`Area = ${show(A)}`, X(mid) - 40, Y(Math.max(g.y0, Math.min(g.y1, (Number.isFinite(k) ? k : 0) / 2))), '#1f2a37');
+  }
+}
+/** Equation of the tangent, for the panel. */
+export function tangentText(g) {
+  const f = g.tan && curve(g, g.tan.i ?? 0);
+  if (!f) return '';
+  const y = f(g.tan.x), m = slope(f, g.tan.x);
+  return Number.isFinite(m) ? `${lineText(m, y - m * g.tan.x)} at ${pair(g.tan.x, y, g.deg)}` : 'There is no single tangent at this point.';
 }
 
 /** Nearest point on a graph's grid, if (x, y) is within reach of one. */

@@ -8,7 +8,10 @@ import { clip } from './copies.js';
 import { PAPERS, paperPicker } from './paper.js';
 import { uid, transformed, unionBox } from './geometry.js';
 import { drawItem } from './items.js';
-import { PRESETS, placeGraph } from './graph.js';
+import { PRESETS, placeGraph, scales, handles, dragHandle, tangentText, shadedArea, curve } from './graph.js';
+import { EXTRAS, EXTRA_GROUPS, loadExtra, extra } from './extras.js';
+import { textHeight } from './items.js';
+import { show } from './analyse.js';
 import { CHARTS } from './charts.js';
 import { parseFormula } from './formula.js';
 import { allLessons, lessons, putLesson, stamps, putStamp, dropStamp, takeOldPages, forgetOldPages } from './store.js';
@@ -22,7 +25,7 @@ import { parseEquation, typedForm, equationSize, drawEquation } from './equation
 import { Indexer, keepOffline, prepare, readMaths, writingText } from './reader.js';
 import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
 
-const VERSION = 12; // the same number as CACHE in sw.js
+const VERSION = 13; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -67,9 +70,15 @@ const common = {
   placed: (page, g) => { $('toast').hidden = true; set('tool', 'pen'); surface.select({ page, ids: new Set([g.id]) }); if (!g.line) openGraphPanel(g.id); },
   stats: (e, n) => opts.stats && countSample(e, n),
   hint: () => toast('Write with the Apple Pencil. Use fingers to scroll and zoom.'),
-  tap: (i, it) => {
+  grab: (i, p, reach) => grabHandle(i, p, reach),
+  tap: (i, it, at) => {
     if (it.t === 'v') media.play(it);
-    else { surface.preview({ ...it, open: !it.open }); keeper.soon(); }
+    else if (it.t === 'w') tapExtra(it, at);
+    else if (it.set && !it.open) {
+      // Steps open in order, whichever is tapped.
+      const next = surface.pages[i].items.filter(q => q.t === 'k' && q.set === it.set && !q.open).sort((a, b) => a.n - b.n)[0];
+      surface.preview({ ...next, open: true }); keeper.soon();
+    } else { surface.preview({ ...it, open: !it.open }); keeper.soon(); }
   },
 };
 // Two lessons can be open side by side. `surface` and `keeper` are those of the one in use.
@@ -427,6 +436,7 @@ const PANELS = {
       ['text', 'Text', () => media.text()], ['equation', 'Equation', () => equationPanel()], ['photo', 'Photo', () => media.photo()], ['pdf', 'PDF', addPdf],
       ['video', 'Video', () => media.video()], ['youtube', 'YouTube', () => media.youtube()], ['stamp', 'Stamps', openStamps],
     ]),
+    ...(EXTRAS.length ? [heading('Maths tools'), tiles([...EXTRAS.filter(q => !q[3]).map(([k, name, pic]) => [pic, name, () => useExtra(k)]), ...EXTRA_GROUPS.map(([name, pic]) => [pic, name, () => extraGroup(name)])])] : []),
     heading('Drawing instruments'),
     tiles(['ruler', 'protractor', 'compass'].map(k => [k, k[0].toUpperCase() + k.slice(1), () => {
       activate(panes[0]); instruments.show(k);
@@ -434,6 +444,7 @@ const PANELS = {
     }])),
     heading('For class'),
     tiles([
+      ['steps', 'Hide steps', hideStepsHelp],
       ['cover', 'Cover', () => { surface.select(null); set('tool', 'cover'); toast('Drag over what you want to hide. Tap a cover to reveal it.', 4500); }],
       ['timer', 'Timer', timer], ['mic', media.recorder ? 'Stop' : 'Record', () => media.record()],
     ]),
@@ -544,7 +555,7 @@ function openGraphPanel(id) {
   const save = change => {
     const i = surface.pages.findIndex(p => p.items.some(it => it.id === id));
     if (i < 0) return;
-    surface.commit(surface.withItems(i, surface.pages[i].items.map(it => (it.id === id ? { ...it, ...change } : it))));
+    surface.commit(surface.withItems(i, relink(surface.pages[i].items.map(it => (it.id === id ? { ...it, ...change } : it)), id)));
     surface.redraw();
   };
   const field = { type: 'text', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, enterKeyHint: 'done' };
@@ -593,13 +604,14 @@ function openGraphPanel(id) {
           before ??= surface.pages;
           const v = +slider.value, now = find();
           shown.textContent = `${k} = ${v}`;
-          surface.preview({ ...now, vars: { ...now.vars, [k]: v } });
+          previewGraph({ ...now, vars: { ...now.vars, [k]: v } });
         });
         slider.addEventListener('change', () => { if (before) { surface.commit(surface.pages, before); before = null; } });
         out.push(make('label', { className: 'vary' }, shown, slider));
       }
       out.push(make('p', { className: 'tip', textContent: letters.length ? 'Drag to change the graph.' : 'Try x^2, 1/x, |x|, √x, or x = 3. Letters such as a in ax^2 get a slider.' }));
     }
+    if (!g.line && g.fns.length) out.push(...marksPanel(g, save, again));
     out.push(heading('Axes'));
     const err = make('p', { className: 'err', hidden: true });
     const limits = (a, b, axis, step) => {
@@ -796,6 +808,201 @@ function addPdf() {
   });
 }
 
+// ---------- graphs: marks, handles, linked tables ----------
+
+/** Tables of values follow the graph they belong to. */
+function relink(items, id) {
+  const g = items.find(it => it.id === id);
+  if (!g || g.t !== 'g') return items;
+  const dots = [];
+  items = items.map(it => {
+    if (it.t !== 'w' || it.kind !== 'values' || it.graph !== id) return it;
+    const f = g.fns[it.fn ?? 0], next = f ? { ...it, e: f.e, c: f.c, deg: g.deg, vars: g.vars } : it;
+    if (next.dots) dots.push(...(extra('values')?.dotsOf(next) ?? []));
+    return next;
+  });
+  return items.map(it => (it.id === id && (dots.length || it.dots) ? { ...it, dots } : it));
+}
+/** Shows a changed graph, and its tables, without adding an undo step. */
+function previewGraph(g) {
+  surface.preview(g);
+  surface.pages = surface.pages.map(p => (p.items.some(it => it.id === g.id) ? { ...p, items: relink(p.items, g.id) } : p));
+}
+/** The point of a tangent, or an end of the shading, can be dragged on the page itself. */
+function grabHandle(i, [x, y], reach) {
+  for (const g of [...surface.pages[i].items].reverse()) {
+    if (g.t !== 'g') continue;
+    const s = scales(g), h = handles(g).find(q => Math.hypot(s.X(q.x) - x, s.Y(q.y) - y) < reach);
+    if (!h) continue;
+    const before = surface.pages, find = () => surface.pages[i]?.items.find(it => it.id === g.id);
+    return {
+      move: px => { const now = find(); if (now) previewGraph(dragHandle(now, h.part, s.U(px))); },
+      end: () => { if (surface.pages !== before) surface.commit(surface.pages, before); surface.redraw(); },
+    };
+  }
+  return null;
+}
+function marksPanel(g, save, again) {
+  const chip = (name, on, fn) => make('button', { textContent: name, 'aria-pressed': !!on, press: () => { fn(); again(); } });
+  const mark = (k, name) => chip(name, g.marks?.[k], () => save({ marks: { ...g.marks, [k]: !g.marks?.[k] } }));
+  const usable = g.fns.map((fn, i) => i).filter(i => curve(g, i));
+  const which = (now, fn) => (usable.length > 1 ? [make('div', { className: 'swatches' }, ...usable.map(i => make('button', { 'aria-label': `Function ${i + 1}`, 'aria-pressed': i === now, press: () => { fn(i); again(); } }, make('i', { '--c': shade(g.fns[i].c) }))))] : []);
+  const mid = (g.x0 + g.x1) / 2, unit = (g.x1 - g.x0) / 8, area = shadedArea(g), how = g.area?.how ?? (g.area ? 'axis' : '');
+  const setArea = k => save({ area: how === k ? undefined : { a: +(mid - unit).toFixed(2), b: +(mid + unit).toFixed(2), i: usable[0], ...g.area, how: k } });
+  const flip = (name, on, fn) => make('button', { className: 'row switch', role: 'switch', 'aria-checked': on, press: () => { fn(); again(); } }, make('span', {}, name));
+  return [
+    heading('Mark on the graph'),
+    make('div', { className: 'chips' }, mark('roots', 'Roots'), mark('turns', 'Turning points'), mark('yint', 'y-intercept'), g.fns.length > 1 ? mark('cross', 'Intersections') : null),
+    ...(usable.length ? [
+      heading('Shade'),
+      make('div', { className: 'chips' }, chip('To the x-axis', how === 'axis', () => setArea('axis')), usable.length > 1 ? chip('Between curves', how === 'curve', () => setArea('curve')) : null, chip('Above', how === 'up', () => setArea('up')), chip('Below', how === 'down', () => setArea('down'))),
+      ...(g.area ? which(g.area.i ?? 0, i => save({ area: { ...g.area, i } })) : []),
+      ...(area !== null ? [flip('Show the area', g.area.label !== false, () => save({ area: { ...g.area, label: g.area.label === false } })), make('p', { className: 'tip', textContent: 'Drag the two points on the x-axis to change where it starts and ends.' })] : []),
+      flip('Sliding tangent', !!g.tan, () => save({ tan: g.tan ? undefined : { x: +(mid + unit).toFixed(2), i: usable[0] } })),
+      ...(g.tan ? [...which(g.tan.i ?? 0, i => save({ tan: { ...g.tan, i } })), flip('Show the gradient', g.tan.label !== false, () => save({ tan: { ...g.tan, label: g.tan.label === false } })), make('p', { className: 'tip', textContent: `${g.tan.label === false ? '' : `${tangentText(g)}. `}Drag the point along the curve.` })] : []),
+    ] : []),
+  ];
+}
+
+// ---------- worked solutions, one step at a time ----------
+
+const hideStepsHelp = () => { surface.select(null); set('tool', 'lasso'); toast('Draw around a worked solution, then choose Hide steps. Each tap shows the next line.', 6000); };
+/** Groups what is selected into written lines, top to bottom. */
+function linesIn(items) {
+  const boxes = items.map(it => ({ ...unionBox([it]) })).sort((a, b) => a.y0 - b.y0), tall = boxes.map(b => b.y1 - b.y0).sort((a, b) => a - b), usual = Math.max(8, tall[Math.floor(tall.length * 0.6)]);
+  const out = [];
+  for (const b of boxes) {
+    // Flat strokes, such as minus signs and fraction bars, belong to whatever is just above or below.
+    const more = b.y1 - b.y0 < usual * 0.3 ? usual * 0.6 : 0;
+    let line = { x0: b.x0, x1: b.x1, y0: b.y0 - more, y1: b.y1 + more, top: b.y0, end: b.y1 };
+    // It may join two parts found so far, as a fraction bar does, so go on until nothing overlaps.
+    for (let k; (k = out.findIndex(o => Math.min(o.y1, line.y1) - Math.max(o.y0, line.y0) > 0.2 * Math.min(o.y1 - o.y0, line.y1 - line.y0))) >= 0;) {
+      const [o] = out.splice(k, 1);
+      line = Object.fromEntries(Object.keys(line).map(q => [q, q.endsWith('0') || q === 'top' ? Math.min(o[q], line[q]) : Math.max(o[q], line[q])]));
+    }
+    out.push(line);
+  }
+  return out.sort((a, b) => a.top - b.top);
+}
+function stepsButton(chosen) {
+  const covers = chosen.filter(it => it.t === 'k');
+  if (covers.length && covers.length === chosen.length) {
+    if (covers.length < 2) return null;
+    if (covers.every(k => k.set && k.set === covers[0].set)) {
+      const open = covers.some(k => k.open);
+      return make('button', { textContent: open ? 'Hide all' : 'Show all', press: () => surface.editSelection(it => [{ ...it, open: !open }]) });
+    }
+    return make('button', { textContent: 'Show in order', press: () => {
+      const id = uid(), order = [...covers].sort((a, b) => a.y - b.y || a.x - b.x).map(k => k.id);
+      surface.editSelection(it => [{ ...it, set: id, n: order.indexOf(it.id) + 1, open: false }]); toast('They now open one at a time, from the top.');
+    } });
+  }
+  const work = chosen.filter(it => ['s', 'x', 'e'].includes(it.t));
+  if (!work.length || work.length !== chosen.length || linesIn(work).length < 2) return null;
+  return make('button', { textContent: 'Hide steps', press: () => hideSteps(work) });
+}
+function hideSteps(work) {
+  const i = surface.selPage(), p = surface.pages[i], lines = linesIn(work), all = unionBox(work), id = uid(), m = 10;
+  const x = Math.max(2, all.x0 - m), w = Math.max(130, Math.min(p.w - 2, all.x1 + m + 22) - x);
+  const edge = lines.map((l, k) => (k ? (Math.max(l.top, lines[k - 1].end) + Math.min(l.top, lines[k - 1].end)) / 2 : l.top - m));
+  const covers = lines.map((l, k) => { const y = Math.max(edge[k], l.top - m), end = Math.min(edge[k + 1] ?? Infinity, l.end + m); return { id: uid(), t: 'k', x, y, w, h: Math.max(14, end - y), set: id, n: k + 1, at: Date.now() }; });
+  surface.commit(surface.withItems(i, [...p.items, ...covers]));
+  surface.select(null); set('tool', 'pen'); surface.redraw();
+  toast(`${lines.length} steps hidden. Tap to show the next one.`, 4500);
+}
+
+// ---------- tools in modules of their own (PLUGINS.md) ----------
+
+/** The second page of the + menu, for tools that share a button. */
+const extraGroup = name => openPop('group', $('add'), () => [heading(name), tiles(EXTRAS.filter(q => q[3] === name).map(([k, title, pic]) => [pic, title, () => useExtra(k)])), row('Back', () => openPop('add', $('add'), PANELS.add))]);
+const useExtra = (name, arg) => loadExtra(name).then(m => m.open(app, arg), () => toast('This tool could not be loaded. The first time, it needs internet.'));
+function tapExtra(it, at) {
+  const next = extra(it.kind)?.tap?.(it, ...at, app);
+  if (!next || next === it) return;
+  surface.preview(next);
+  if (next.graph) previewGraph(app.find(next.graph) ?? next);
+  keeper.soon();
+}
+const app = {
+  get surface() { return surface; }, lesson, make, icon, toast, sheet, parseFormula, colours: COLOURS,
+  find: id => { for (const p of surface.pages) { const it = p.items.find(q => q.id === id); if (it) return it; } return null; },
+  place(items, { select = true } = {}) {
+    const i = surface.current ?? 0, p = surface.pages[i], b = unionBox(items), w = b.x1 - b.x0, h = b.y1 - b.y0, [cx, cy] = surface.toPage(i, ...surface.middle);
+    const put = (c, size, max) => Math.max(8, Math.min(Math.max(8, max - size - 8), c - size / 2));
+    const move = { dx: put(cx, w, p.w) - b.x0, dy: put(cy, h, p.h) - b.y0 };
+    items = items.map(it => ({ ...transformed(it, move), id: it.id ?? uid(), at: Date.now() }));
+    surface.commit(surface.withItems(i, [...p.items, ...items]));
+    if (select) set('tool', 'lasso');
+    surface.redraw(); surface.select(select ? { page: p.id, ids: new Set(items.map(it => it.id)) } : null);
+    return items;
+  },
+  update(id, change) {
+    const i = surface.pages.findIndex(p => p.items.some(it => it.id === id));
+    if (i < 0) return;
+    surface.commit(surface.withItems(i, surface.pages[i].items.map(it => (it.id === id ? { ...it, ...change } : it))));
+    surface.redraw(); surface.on.select();
+  },
+  preview: it => surface.preview(it),
+  keep(before) { if (surface.pages !== before) surface.commit(surface.pages, before); surface.redraw(); },
+  textItem: (text, { x = 0, y = 0, w = 300, size = 22, c = COLOURS[0] } = {}) => ({ t: 'x', text, c, size, x, y, w, h: textHeight(text, w, size) }),
+  equationItem: (src, { x = 0, y = 0, size = 30, c = COLOURS[0] } = {}) => ({ t: 'e', src, c, size, x, y, ...equationSize(src, size) }),
+  graphItem: ({ x = 0, y = 0, w = 360, h = 360, fns = [], ...rest } = {}) => ({ ...placeGraph('four', [x, y], [x + w, y + h]), h, ...rest, fns: fns.map((f, k) => (typeof f === 'string' ? { e: f, c: COLOURS[(k + 1) % COLOURS.length] } : f)) }),
+  coverItem: ({ x = 0, y = 0, w = 120, h = 40, ...rest } = {}) => ({ t: 'k', x, y, w, h, ...rest }),
+  panel: floatPanel,
+  /** Adds or changes a table of values, and links it to a graph. */
+  saveTable({ dots, ...v }, { it, graph, draw }) {
+    const V = extra('values'), fn = it?.fn ?? 0, c = graph?.fns[fn]?.c ?? COLOURS[1];
+    const next = { ...it, t: 'w', kind: 'values', c, deg: graph?.deg, vars: graph?.vars, ...v, dots: dots || draw, seen: v.hide ? it?.seen ?? [] : undefined };
+    if (!it) {
+      const size = V.sizeFor(next), gid = graph?.id ?? (draw ? uid() : undefined), id = uid();
+      const table = { ...next, ...size, x: 0, y: 0, id, graph: gid };
+      if (graph) { // under the graph if there is room, otherwise wherever is free
+        const i = surface.pages.findIndex(p => p.items.some(q => q.id === gid)), p = surface.pages[i];
+        const x = Math.max(8, Math.min(p.w - size.w - 8, graph.x + (graph.w - size.w) / 2)), below = graph.y + graph.h + 14, y = below + size.h < p.h - 8 ? below : Math.max(8, graph.y - size.h - 24);
+        const f = graph.fns.length ? graph.fns : [{ e: v.e, c }];
+        surface.commit(surface.withItems(i, relink([...p.items.map(q => (q.id === gid ? { ...q, fns: f.map((k, n) => (n === fn ? { ...k, e: v.e } : k)) } : q)), { ...table, x, y, at: Date.now() }], gid)));
+        set('tool', 'lasso'); surface.redraw(); surface.reveal(i, { y, h: size.h }); surface.select({ page: p.id, ids: new Set([id]) });
+        return;
+      }
+      if (!draw) { app.place([table]); return; }
+      const ys = V.dotsOf({ ...table, hide: false }).map(q => q.y), lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(q => (hi - lo) / q <= 12) ?? (hi - lo) / 10;
+      const g = { ...app.graphItem({ w: 380, h: 380, fns: [v.e], x0: Math.min(0, v.from) - v.step, x1: Math.max(0, v.to) + v.step, xs: v.step, y0: Math.floor(lo / step) * step - step, y1: Math.ceil(hi / step) * step + step, ys: step, even: false }), id: gid, x: (size.w - 380) / 2, y: size.h + 12 };
+      app.place(relink([table, g], gid));
+      return;
+    }
+    const i = surface.pages.findIndex(p => p.items.some(q => q.id === it.id));
+    if (i < 0) return;
+    const wide = V.sizeFor(next), was = V.sizeFor(it), k = it.h / was.h, size = { w: wide.w * k, h: wide.h * k };
+    let items = surface.pages[i].items.map(q => (q.id === it.id ? { ...next, ...size } : q));
+    if (it.graph) items = relink(items.map(q => (q.id === it.graph ? { ...q, fns: q.fns.length ? q.fns.map((f, n) => (n === fn ? { ...f, e: v.e } : f)) : [{ e: v.e, c }] } : q)), it.graph);
+    surface.commit(surface.withItems(i, items)); surface.redraw(); surface.on.select();
+  },
+};
+const floats = new Map();
+/** A window that stays open while you write. It is dragged by its title. */
+function floatPanel(title, body, { id, w = 300 } = {}) {
+  if (floats.has(id)) return floats.get(id);
+  const head = make('header', {}, make('b', { textContent: title }), make('button', { textContent: '×', 'aria-label': `Close ${title}`, tap: () => out.close() }));
+  const inner = make('div', { className: 'inside' }, ...[].concat(body)), el = make('div', { className: 'float tool-panel', role: 'dialog', 'aria-label': title, style: `width:${w}px` }, head, inner);
+  // A hand resting while writing must not press anything here.
+  for (const n of ['pointerdown', 'click']) el.addEventListener(n, e => { if (e.pointerType === 'touch' && surface.resting(e)) { e.preventDefault(); e.stopPropagation(); } }, true);
+  document.body.append(el);
+  const to = (x, y) => { el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, x)) + 'px'; el.style.top = Math.max($('bar').offsetHeight + 8, Math.min(innerHeight - 60, y)) + 'px'; };
+  to(innerWidth - w - 24, surface.inset + 20);
+  let from = null;
+  head.addEventListener('pointerdown', e => {
+    if (e.target.closest('button') || (e.pointerType === 'touch' && surface.resting(e))) return;
+    e.preventDefault(); head.setPointerCapture?.(e.pointerId); from = { id: e.pointerId, dx: e.clientX - el.offsetLeft, dy: e.clientY - el.offsetTop };
+  });
+  head.addEventListener('pointermove', e => { if (from?.id === e.pointerId) to(e.clientX - from.dx, e.clientY - from.dy); });
+  for (const n of ['pointerup', 'pointercancel']) head.addEventListener(n, () => { from = null; });
+  const resized = () => to(el.offsetLeft, el.offsetTop);
+  addEventListener('resize', resized);
+  const out = { el, body: inner, close: () => { el.remove(); floats.delete(id); removeEventListener('resize', resized); out.closed?.(); } };
+  if (id) floats.set(id, out);
+  return out;
+}
+
 // ---------- bookmarks, copy and paste ----------
 
 function nameMark(i) {
@@ -873,6 +1080,10 @@ function drawStrip() {
   const ink = opts.tool === 'lasso' && chosen.some(it => it.t === 's' && it.tool === 'pen') && chosen.every(it => it.t === 's');
   strip.replaceChildren(...[
     graph && make('button', { textContent: graph.line || graph.chart ? 'Edit' : 'Edit and plot', press: () => openGraphPanel(graph.id) }),
+    graph && !graph.line && !graph.chart && make('button', { textContent: 'Table', tap: () => useExtra('values', graph) }),
+    one?.t === 'w' && make('button', { textContent: 'Edit', tap: () => loadExtra(one.kind).then(m => m.edit?.(one, app)) }),
+    ...(one?.t === 'w' ? (extra(one.kind)?.actions?.(one, app) ?? []).map(([name, run]) => make('button', { textContent: name, tap: run })) : []),
+    stepsButton(chosen),
     one?.t === 'x' && make('button', { textContent: 'Edit', tap: () => media.text(one) }),
     ink && make('button', { textContent: 'Make graph', press: () => readSelection('graph') }),
     ink && make('button', { textContent: 'Make equation', press: () => readSelection('equation') }),
@@ -999,7 +1210,7 @@ try {
   if (last) await library.open(last); else await library.show();
 } catch { toast('The saved lessons could not be opened.', 8000); }
 if (location.hash === '#debug') {
-  Object.assign(window, { opts, library, media, instruments, dock, panes, zoomwin });
+  Object.assign(window, { opts, library, media, instruments, dock, panes, zoomwin, app });
   for (const [k, get] of [['surface', () => surface], ['keeper', () => keeper]]) Object.defineProperty(window, k, { get });
 }
 if ('serviceWorker' in navigator) {

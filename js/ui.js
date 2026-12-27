@@ -83,6 +83,8 @@ const ICON = {
   graph: '<path d="M12 3v18M3 14h18"/><path d="M5 4c2.300 14.500 11.500 14.500 14 0"/>',
   undo: '<path d="M8 5L3.500 9.500 8 14"/><path d="M4 9.500h10a5.500 5.500 0 0 1 0 11h-3"/>',
   redo: '<path d="M16 5l4.500 4.500L16 14"/><path d="M20 9.500H10a5.500 5.500 0 0 0 0 11h3"/>',
+  values: '<path d="M3.500 6h17v12h-17zM3.500 12h17M8.500 6v12M12.500 6v12M16.500 6v12"/>',
+  steps: '<path d="M4 6h9M4 11h12"/><path d="M4 15.500h16v4H4z" fill="currentColor" fill-opacity=".3"/>',
   more: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.700"/><circle cx="8" cy="17" r="2.700"/>',
   line: '<path d="M4 19L20 5"/>', arrow: '<path d="M4 19L19 6M11 5.500l8.200.300.300 8.200"/>',
   rect: '<path d="M4 6h16v12H4z"/>', ellipse: '<circle cx="12" cy="12" r="8"/>',
@@ -92,4 +94,4 @@ const ICON = {
   first: '<path d="M5 3v16h16"/>', trig: '<path d="M3 12h18" stroke-width="1"/><path d="M3 12c3-10 6-10 9 0s6 10 9 0"/>',
   numline: '<path d="M2 12h20M7 9.500v5M12 9.500v5M17 9.500v5"/>',
 };
-export const icon = k => svg(ICON[k]);
+export const icon = k => svg(ICON[k] ?? k); // a name, or the drawing itself

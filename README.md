@@ -16,6 +16,10 @@ Handwriting app for iPad and Apple Pencil. Plain HTML, CSS and JavaScript with n
 - `js/overview.js`: all pages as small pictures
 - `js/zoomwin.js`: the zoom window
 - `js/viewport.js`: keeps the page in place after the iPad keyboard
+- `js/extras.js`: lesson tools in modules of their own, see PLUGINS.md
+- `js/values.js`: table of values
+- `js/calc.js` and `js/calculator/`: pop-up calculator, an fx-991ZA simulator; fonts Lexend and Barlow under the SIL Open Font License
+- `js/analyse.js`: roots, turning points, gradients and areas
 - `js/dark.js`: dark pages
 - `js/copies.js`: copy and paste, copies of lessons
 - `js/templates.js`: ready-made page sets

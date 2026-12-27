@@ -2,6 +2,7 @@
 import { drawPaper } from './canvas.js';
 import { drawItem } from './items.js';
 import { loadPicture, renderPdf } from './assets.js';
+import { readyFor } from './extras.js';
 
 /** A fingerprint of what is on a page, to tell whether it changed since it was shared. */
 export function pagePrint(page) {
@@ -19,6 +20,7 @@ export async function flatten(page, width) {
   const k = width / page.w;
   // Everything must be loaded first: drawing itself cannot wait.
   for (const it of page.items) for (const f of [it.t === 'i' && it.file, it.poster]) if (f) await loadPicture(f).catch(() => {});
+  await readyFor(page.items);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width); canvas.height = Math.round(page.h * k);
   const c = canvas.getContext('2d');
