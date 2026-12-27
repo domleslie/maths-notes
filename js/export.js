@@ -16,32 +16,48 @@ export const shareState = (lesson, page) => {
   return !was ? 'new' : was === pagePrint(page) ? 'shared' : 'changed';
 };
 
-export async function flatten(page, width) {
+const FOOT = 34; // height of the label under a picture, in page units
+/** Draws a page as a picture. A label goes in a strip of its own under the page, never over the writing. */
+export async function flatten(page, width, label) {
   const k = width / page.w;
   // Everything must be loaded first: drawing itself cannot wait.
   for (const it of page.items) for (const f of [it.t === 'i' && it.file, it.poster]) if (f) await loadPicture(f).catch(() => {});
   await readyFor(page.items);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(width); canvas.height = Math.round(page.h * k);
+  canvas.width = Math.round(width); canvas.height = Math.round((page.h + (label ? FOOT : 0)) * k);
   const c = canvas.getContext('2d');
   c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height);
   if (page.pdf) {
     const sheet = await renderPdf(page.pdf, canvas.width);
-    c.drawImage(sheet, 0, 0, canvas.width, canvas.height);
+    c.drawImage(sheet, 0, 0, canvas.width, Math.round(page.h * k));
     sheet.width = sheet.height = 0;
   }
   c.scale(k, k);
+  c.save(); c.beginPath(); c.rect(0, 0, page.w, page.h); c.clip();
   drawPaper(c, page);
   for (const cover of [false, true]) for (const it of page.items) if ((it.t === 'k') === cover) drawItem(c, it);
+  c.restore();
+  if (label) {
+    c.fillStyle = '#eef1f4'; c.fillRect(0, page.h, page.w, FOOT + 1);
+    c.fillStyle = '#3d4a58'; c.font = '600 16px -apple-system, system-ui, sans-serif'; c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillText(label, 16, page.h + FOOT / 2, page.w - 32);
+  }
   return canvas;
 }
 const jpeg = (canvas, q) => new Promise((ok, no) => canvas.toBlob(b => (b ? ok(b) : no(new Error('Could not make a picture of the page'))), 'image/jpeg', q));
 
-export async function pageImages(pages, step = () => {}) {
+/** One page for the clipboard, which takes only PNG. */
+export async function pagePng(page, label) {
+  const canvas = await flatten(page, 1654, label);
+  try { return await new Promise((ok, no) => canvas.toBlob(b => (b ? ok(b) : no(new Error('Could not make a picture of the page'))), 'image/png')); }
+  finally { canvas.width = canvas.height = 0; }
+}
+
+export async function pageImages(pages, step = () => {}, label = () => '') {
   const out = [];
   for (const [i, page] of pages.entries()) {
     step(i);
-    const canvas = await flatten(page, 1654); // A4 at 200 dots per inch
+    const canvas = await flatten(page, 1654, label(page)); // A4 at 200 dots per inch
     out.push({ blob: await jpeg(canvas, 0.86), w: canvas.width, h: canvas.height, page });
     canvas.width = canvas.height = 0;
   }

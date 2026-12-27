@@ -310,3 +310,5 @@ textarea { position: fixed; z-index: 4; margin: 0; padding: 0; border: 0; outlin
 .tool-panel header { display: flex; align-items: center; justify-content: space-between; padding-left: 14px; cursor: grab; touch-action: none; }
 .tool-panel header button { width: 44px; height: 44px; font-size: 22px; color: var(--quiet); }
 .tool-panel .inside { padding: 0 12px 12px; max-height: calc(100vh - 200px); overflow: auto; touch-action: pan-y; }
+.panel h3 { margin: 18px 0 2px; font-size: 15px; }
+.panel .line.done { grid-template-columns: 1fr auto; margin-top: 10px; }

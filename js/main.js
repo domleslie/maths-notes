@@ -23,9 +23,9 @@ import { Media, mmss, timer } from './media.js';
 import { events as assets, forgetAll, forgetSheets } from './assets.js';
 import { parseEquation, typedForm, equationSize, drawEquation } from './equation.js';
 import { Indexer, keepOffline, prepare, readMaths, writingText } from './reader.js';
-import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
+import { flatten, makePdf, pageImages, pagePng, pagePrint, shareState } from './export.js';
 
-const VERSION = 16; // the same number as CACHE in sw.js
+const VERSION = 17; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -44,7 +44,7 @@ const opts = {
   tool: 'pen', penColour: COLOURS[0], penSize: 2.3, hlColour: HL_COLOURS[0], hlSize: 18, eraserSize: 34,
   eraseWhole: false, shape: 'auto', dash: false, graph: 'four',
   pen: 'pen', colours: COLOURS, hlColours: HL_COLOURS, sizes: SIZES,
-  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, remind: 7, dark: false, along: true, split: 0.5, dock: 'top', dockAt: null, shareAs: 'pdf',
+  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, remind: 7, dark: false, along: true, split: 0.5, dock: 'top', dockAt: null, shareKind: 'images',
   favs: [
     { tool: 'pen', pen: 'pen', c: '#1b2430', size: 2.3 }, { tool: 'pen', pen: 'pen', c: '#1d5fd1', size: 2.3 },
     { tool: 'pen', pen: 'pen', c: '#cf2f2f', size: 2.3 }, { tool: 'pen', pen: 'pencil', c: '#1b2430', size: 2.3 },
@@ -496,12 +496,13 @@ const PANELS = {
     const i = surface.current, p = surface.pages[i];
     return [
       heading(`Page ${i + 1} of ${surface.pages.length}`),
-      make('p', { className: 'tip', textContent: lesson() ? { new: 'Not shared yet', shared: 'Shared', changed: 'Changed since you shared it' }[shareState(lesson(), p)] : '' }),
+      make('p', { className: 'tip', textContent: lesson() ? { new: 'Not shared yet', shared: 'Shared', changed: 'Edited since you shared it' }[shareState(lesson(), p)] : '' }),
       row('See all pages', () => { closePop(); overview.show(); }, { icon: 'pages', small: 'Reorder, copy or delete pages', tap: true }),
       p.mark
         ? row('Remove the bookmark', () => { closePop(); surface.updatePage(i, { mark: undefined }); }, { icon: 'marked', small: p.mark })
         : row('Bookmark this page', () => { closePop(); nameMark(i); }, { icon: 'mark', tap: true }),
       ...(surface.pages.some(q => q.mark) ? [heading('Bookmarks'), ...surface.pages.flatMap((q, k) => (q.mark ? [row(q.mark, () => { closePop(); surface.goTo(k); }, { small: `Page ${k + 1}` })] : []))] : []),
+      ...(canCopy() ? [row('Copy as a picture', () => { closePop(); copyPicture(p); }, { icon: 'photo', small: 'To paste in OneNote', tap: true })] : []),
       make('hr'),
       row('Add a page before', () => { closePop(); surface.insertPage(i, blankPaper(p)); }),
       row('Add a page after', () => { closePop(); surface.insertPage(i + 1, blankPaper(p)); }),
@@ -758,40 +759,85 @@ function equationPanel(item) {
 
 // ---------- sharing ----------
 
+const when = () => { const d = new Date(); return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
+const pageNumber = p => surface.pages.findIndex(q => q.id === p.id) + 1;
+/** What is written under a shared picture, so that it is easy to place in OneNote. */
+function pageLabel(p) {
+  const l = lesson(), name = l.title || l.topic;
+  return `Page ${pageNumber(p)} of ${surface.pages.length}, ${shareState(l, p) === 'changed' ? 'updated' : 'shared'} ${when()}${name ? `  (${name})` : ''}`;
+}
+async function markShared(pages) {
+  const l = lesson();
+  for (const p of pages) l.shared[p.id] = pagePrint(p);
+  await putLesson(l);
+}
+const canCopy = () => !!(navigator.clipboard?.write && window.ClipboardItem);
+/** Safari allows this only straight from a tap, so it gets the promise of a picture, not a finished one. */
+async function copyPicture(p) {
+  toast(`Copying page ${pageNumber(p)}…`, 20000);
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pagePng(p, pageLabel(p)) })]);
+    toast(`Page ${pageNumber(p)} is copied. Paste it in OneNote.`, 4500);
+    return true;
+  } catch { toast('The page could not be copied. Share it as a picture instead.', 4500); return false; }
+}
+
 async function openShare() {
   closePop(); surface.select(null);
   const l = lesson();
   if (!l) return;
-  const fresh = surface.pages.filter(p => shareState(l, p) !== 'shared');
-  let only = fresh.length > 0 && fresh.length < surface.pages.length;
-  const names = { new: 'not shared', changed: 'changed', shared: 'shared' };
-  const body = make('div'), count = {};
-  for (const p of surface.pages) { const k = shareState(l, p); count[k] = (count[k] ?? 0) + 1; }
+  const sets = { all: surface.pages, new: [], changed: [], shared: [] };
+  const sort = () => { for (const k of ['new', 'changed', 'shared']) sets[k] = surface.pages.filter(p => shareState(l, p) === k); };
+  sort();
+  const before = () => sets.changed.length + sets.shared.length > 0;
+  const numbers = pages => { const n = pages.map(pageNumber), s = n.length > 8 ? [...n.slice(0, 7), `${n.length - 7} more`] : n; return `${n.length > 1 ? 'pages' : 'page'} ${s.length > 1 ? `${s.slice(0, -1).join(', ')} and ${s.at(-1)}` : s[0]}`; };
+  // New and edited pages are never mixed: OneNote would put them together in one new page.
+  let which = !before() || (sets.new.length > 0) === (sets.changed.length > 0) ? 'all' : sets.new.length ? 'new' : 'changed';
+  const body = make('div');
   const go = make('button', { className: 'main' });
-  let ready = null, run = 0;
+  let ready = null, run = 0, copied = null;
   const reset = () => { run++; ready = null; go.disabled = false; go.textContent = 'Prepare pages'; draw(); };
-  const draw = () => body.replaceChildren(
-    make('p', { textContent: `Pages: ${Object.keys(names).filter(k => count[k]).map(k => `${count[k]} ${names[k]}`).join(', ')}.` }),
-    ...(fresh.length && fresh.length < surface.pages.length ? [segments([[true, `New and changed (${fresh.length})`], [false, `All pages (${surface.pages.length})`]], only, v => { only = v; reset(); })] : []),
-    segments([['pdf', 'One PDF'], ['images', 'Pictures']], opts.shareAs, v => { set('shareAs', v); reset(); }),
-    make('p', { className: 'tip', textContent: 'In the share menu choose OneNote, then the notebook and section. OneNote gets a new copy each time, so a changed page arrives next to the old one.' }),
-  );
+  const about = () => ({
+    all: `All ${surface.pages.length} pages in order.${before() ? ' You shared this lesson before, so delete the old page in OneNote afterwards.' : ''}`,
+    new: `Only ${numbers(sets.new)}, not shared before.`,
+    changed: `Only ${numbers(sets.changed)}, edited since you shared. The older ${sets.changed.length > 1 ? 'pictures stay' : 'picture stays'} in OneNote until you delete ${sets.changed.length > 1 ? 'them' : 'it'}.`,
+  })[which];
+  const draw = () => {
+    const choices = [['all', surface.pages.length > 1 ? `Whole lesson (${surface.pages.length})` : 'Whole lesson'], ...(before() && sets.new.length ? [['new', `New pages (${sets.new.length})`]] : []), ...(sets.changed.length ? [['changed', `Edited pages (${sets.changed.length})`]] : [])];
+    const now = surface.pages[surface.current], some = [...new Set([...sets.changed.slice(0, 8), now])].sort((a, b) => pageNumber(a) - pageNumber(b));
+    body.replaceChildren(...[
+      choices.length > 1 && segments(choices, which, v => { which = v; reset(); }),
+      make('p', { textContent: about() }),
+      !sets.new.length && !sets.changed.length && make('p', { className: 'tip', textContent: 'Nothing has changed since you last shared.' }),
+      segments([['images', 'Pictures'], ['pdf', 'One PDF file']], opts.shareKind, v => { set('shareKind', v); reset(); }),
+      make('p', { className: 'tip', textContent: opts.shareKind === 'pdf' ? 'The PDF arrives in OneNote as an attached file.' : 'Each time you share, OneNote makes a new page. Every picture has its page number and the time under it.' }),
+      ...(canCopy() ? [
+        make('h3', { textContent: 'Replace one page' }),
+        make('p', { className: 'tip', textContent: 'Copy a page, paste it into your OneNote page, then delete the old picture there.' }),
+        make('div', { className: 'chips from' }, ...some.map(p => make('button', { type: 'button', className: 'chip', textContent: `Copy page ${pageNumber(p)}${shareState(l, p) === 'changed' ? ' (edited)' : ''}`, tap: async () => { if (await copyPicture(p) && !$('sheet').hidden) { copied = shareState(l, p) === 'shared' ? null : p; draw(); } } }))),
+        copied && make('div', { className: 'line done' }, make('span', { textContent: `Is page ${pageNumber(copied)} in OneNote now?` }), make('button', { type: 'button', className: 'plain', textContent: 'Yes, mark it as shared', tap: async () => {
+          await markShared([copied]); copied = null; sort();
+          if (which !== 'all' && !sets[which].length) which = 'all';
+          reset();
+        } })),
+      ] : []),
+    ].filter(Boolean));
+  };
   const title = [l.title || l.topic || 'Lesson', l.date].join(' ').replace(/[\\/:*?"<>|]/g, '-');
   go.addEventListener('click', async () => {
     if (ready) {
       const { files, pages } = ready;
       if (!await sendFiles(files)) return;
-      for (const p of pages) l.shared[p.id] = pagePrint(p);
-      await putLesson(l); close(); toast('Marked as shared.');
+      await markShared(pages); close(); toast('Marked as shared.');
       return;
     }
-    const pages = only ? fresh : surface.pages, mine = ++run;
+    const pages = sets[which], mine = ++run;
     go.disabled = true;
     const step = i => { if (mine === run) go.textContent = `Page ${i + 1} of ${pages.length}…`; };
     try {
-      const files = opts.shareAs === 'pdf'
+      const files = opts.shareKind === 'pdf'
         ? [new File([await makePdf(pages, step)], `${title}.pdf`, { type: 'application/pdf' })]
-        : (await pageImages(pages, step)).map(({ blob }, i) => new File([blob], `${title} ${String(i + 1).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }));
+        : (await pageImages(pages, step, pageLabel)).map(({ blob, page }) => new File([blob], `${title} page ${String(pageNumber(page)).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }));
       if (mine !== run) return;
       ready = { files, pages }; go.textContent = 'Share to OneNote';
     } catch { toast('The pages could not be prepared.'); go.textContent = 'Try again'; }
