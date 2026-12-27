@@ -5,6 +5,8 @@ import { events } from './assets.js';
 // Tools with a group are behind one button for the group: [name, drawing].
 export const EXTRAS = [
   ['values', 'Table of values', 'values'],
+  ['questions', 'Questions', '<path d="M5 4h14v16H5zM8 8h.010M11 8h5M8 12h.010M11 12h5M8 16h.010M11 16h5"/>'],
+  ['formulas', 'Formulas', '<path d="M17 5H7.500l5.500 7-5.500 7H17"/>'],
   ['calc', 'Calculator', '<path d="M5.500 3.500h13v17h-13zM8.500 6.500h7v3h-7z"/><path d="M9 13h.010M12 13h.010M15 13h.010M9 17h.010M12 17h.010M15 17h.010" stroke-width="2.400"/>'],
   ['dice', 'Dice', '<path d="M4.500 4.500h15v15h-15z"/><path d="M9 9h.010M15 9h.010M12 12h.010M9 15h.010M15 15h.010" stroke-width="2.600"/>', 'Chance'],
   ['coins', 'Coins', '<circle cx="9" cy="10" r="5.500"/><path d="M13.500 6.800a5.500 5.500 0 1 1-3.200 8.600"/><path d="M9 7.800v4.400"/>', 'Chance'],

@@ -18,7 +18,7 @@ export function tap(item, x, y, app) { return { ...item, … }; }  // the item a
 
 | | |
 |---|---|
-| `app.place(items, { select })` | Puts items on the page in the middle of what is showing, as one undo step, and selects them. Give positions from 0, 0; it moves them. Ids are made for you. |
+| `app.place(items, { select, at })` | Puts items on the page in the middle of what is showing, or at the point `at` on the screen, as one undo step, and selects them. Give positions from 0, 0; it moves them. Ids are made for you. |
 | `app.update(id, change)` | Changes one item as one undo step. |
 | `app.preview(item)` / `app.keep(before)` | For sliders: take `const before = app.surface.pages`, call `preview` on every move, then `keep(before)` once at the end. |
 | `app.find(id)` | The item as it is now. |
@@ -28,6 +28,7 @@ export function tap(item, x, y, app) { return { ...item, … }; }  // the item a
 | `app.textItem(text, { x, y, w, size, c })`, `app.equationItem(src, { x, y, size, c })` | Items for `place`. Equations use the same writing as the equation box, such as `x^2/3`. |
 | `app.graphItem({ x, y, w, h, fns: ['x^2'], … })` | A graph. Limits as in `js/graph.js`. |
 | `app.coverItem({ x, y, w, h })` | Hides what is under it until it is tapped. Good for answers. |
+| `app.surface.marks` | `[{ page: id, box }]` puts a light band behind parts of a page, then `app.surface.redraw()`. Never saved or shared. Set it to `null` when your window closes. |
 | `app.parseFormula`, `app.colours`, `app.surface`, `app.lesson()` | |
 
 An item of your own is `{ t: 'w', kind: '<name>', x, y, w, h, … }`. Keep it to plain JSON and keep all sizes relative to `w` and `h`, because people resize items. Ordinary items (`x` text, `e` equation, `s` strokes, `g` graph, `k` cover) are better where they do the job: they can already be edited, searched and shared.

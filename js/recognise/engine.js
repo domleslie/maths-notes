@@ -1,8 +1,9 @@
 // Runs the two models. Shared by the worker and by the tests.
-import { across, forward, steadied, tidied, mathsInput, FEATURES, linesOf, linePicture, LINE_H } from './ink.js';
+import { mathsLines, across, forward, steadied, tidied, mathsInput, FEATURES, linesOf, linePicture, LINE_H } from './ink.js';
 import { SAMPLE } from './sample.js';
 import { beam } from './decode.js';
 import { pack } from './search.js';
+import { checkPage } from './working.js';
 
 /** ort: ONNX Runtime; load(name): the bytes of a model or the contents of a .json file. */
 export function engine(ort, load) {
@@ -63,5 +64,11 @@ export function engine(ort, load) {
     }
     return { text: text.join('\n'), index: { v: 1, lines: out } };
   }
-  return { maths, words, ready: name => model(name).then(() => true) };
+  /** Reads working line by line and checks that each line follows from the one before. */
+  async function working(strokes) {
+    const lines = mathsLines(tidied(strokes)).slice(0, 40), seen = [];
+    for (const l of lines) seen.push((await maths(l.strokes)).slice(0, 8));
+    return checkPage(seen).map((r, i) => ({ box: lines[i].box, ...r }));
+  }
+  return { maths, words, working, ready: name => model(name).then(() => true) };
 }

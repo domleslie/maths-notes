@@ -25,7 +25,7 @@ import { parseEquation, typedForm, equationSize, drawEquation } from './equation
 import { Indexer, keepOffline, prepare, readMaths, writingText } from './reader.js';
 import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
 
-const VERSION = 15; // the same number as CACHE in sw.js
+const VERSION = 16; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -266,6 +266,7 @@ async function leave({ surface, keeper }) {
   await keeper.save(true);
 }
 async function showLibrary() {
+  for (const f of [...floats.values()]) f.close(); // tool windows belong to the lesson that was open
   closePop(); surface.select(null); media.stopAll();
   await Promise.all(panes.map(leave));
   library.show();
@@ -926,8 +927,8 @@ function tapExtra(it, at) {
 const app = {
   get surface() { return surface; }, lesson, make, icon, toast, sheet, parseFormula, colours: COLOURS,
   find: id => { for (const p of surface.pages) { const it = p.items.find(q => q.id === id); if (it) return it; } return null; },
-  place(items, { select = true } = {}) {
-    const i = surface.current ?? 0, p = surface.pages[i], b = unionBox(items), w = b.x1 - b.x0, h = b.y1 - b.y0, [cx, cy] = surface.toPage(i, ...surface.middle);
+  place(items, { select = true, at } = {}) {
+    const i = surface.current ?? 0, p = surface.pages[i], b = unionBox(items), w = b.x1 - b.x0, h = b.y1 - b.y0, [cx, cy] = surface.toPage(i, ...(at ?? surface.middle));
     const put = (c, size, max) => Math.max(8, Math.min(Math.max(8, max - size - 8), c - size / 2));
     const move = { dx: put(cx, w, p.w) - b.x0, dy: put(cy, h, p.h) - b.y0 };
     items = items.map(it => ({ ...transformed(it, move), id: it.id ?? uid(), at: Date.now() }));
@@ -1087,6 +1088,7 @@ function drawStrip() {
     one?.t === 'x' && make('button', { textContent: 'Edit', tap: () => media.text(one) }),
     ink && make('button', { textContent: 'Make graph', press: () => readSelection('graph') }),
     ink && make('button', { textContent: 'Make equation', press: () => readSelection('equation') }),
+    ink && chosen.length > 3 && make('button', { textContent: 'Check working', tap: () => useExtra('check', chosen) }),
     one?.t === 'e' && make('button', { textContent: 'Edit', press: () => equationPanel(one) }),
     one?.t === 'v' && make('button', { textContent: 'Play', tap: () => media.play(one) }),
     make('button', { textContent: 'Copy', press: () => { copyItems(chosen); toast('Copied. Paste it from + in any lesson, or tap an empty spot with the lasso.', 4000); } }),

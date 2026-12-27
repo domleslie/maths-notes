@@ -27,7 +27,7 @@ export function treeOf(tokens) {
 }
 
 /** Joins letters into function names: s, i, n becomes sin. */
-function words(row) {
+export function words(row) {
   const out = [];
   for (let i = 0; i < row.length;) {
     const w = WORDS.find(w => [...w].every((c, k) => row[i + k] === c));

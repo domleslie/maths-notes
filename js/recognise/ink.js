@@ -186,6 +186,99 @@ export function linesOf(strokes) {
   }).sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0);
 }
 
+/**
+ * Groups strokes into lines of maths, top to bottom, keeping fractions, powers and roots whole.
+ * Strokes stay in the order they were written. Returns [{ box, strokes }].
+ */
+export function mathsLines(strokes) {
+  const s = strokes.map((p, i) => ({ p, i, b: boxOf(p) }));
+  if (!s.length) return [];
+  const w = v => v.b.x1 - v.b.x0, h = v => v.b.y1 - v.b.y0, tall = s.map(h).filter(x => x > 4).sort((a, b) => a - b);
+  const H = tall[Math.floor(tall.length * 0.6)] ?? 12;
+  const up = s.map((_, i) => i), root = i => { while (up[i] !== i) i = up[i]; return i; }, tie = (a, b) => { up[root(a.i)] = root(b.i); };
+  const over = (a, b) => Math.min(a.b.x1, b.b.x1) - Math.max(a.b.x0, b.b.x0), beside = (a, b) => -over(a, b);
+  const flat = v => h(v) < Math.max(H * 0.35, w(v) * 0.25), big = s.filter(v => !flat(v) && Math.max(w(v), h(v)) > H * 0.3);
+  // Neighbours at about the same height.
+  for (const a of big) for (const b of big) {
+    if (b.i <= a.i || beside(a, b) > H * 3) continue;
+    const shared = Math.min(a.b.y1, b.b.y1) - Math.max(a.b.y0, b.b.y0), low = Math.min(h(a), h(b)), mid = Math.abs(a.b.y0 + a.b.y1 - b.b.y0 - b.b.y1) / 2;
+    if (shared > low * 0.45 && mid < Math.max(H * 0.8, Math.max(h(a), h(b)) * 0.55)) tie(a, b);
+  }
+  // A fraction bar has ink close above and below it.
+  const middle = v => [(v.b.x0 + v.b.x1) / 2, (v.b.y0 + v.b.y1) / 2], barred = new Set();
+  for (const r of s.filter(v => flat(v) && w(v) > H * 0.4)) {
+    const [, y] = middle(r), at = s.filter(v => v !== r && middle(v)[0] > r.b.x0 - H * 0.1 && middle(v)[0] < r.b.x1 + H * 0.1);
+    const near = far => [at.filter(v => !flat(v) && y - v.b.y1 > -H * 0.35 && y - v.b.y1 < far && middle(v)[1] < y), at.filter(v => !flat(v) && v.b.y0 - y > -H * 0.35 && v.b.y0 - y < far && middle(v)[1] > y)];
+    const parts = ([above, below], room) => above.length && below.length
+      && Math.min(...below.map(v => v.b.y0)) - Math.max(...above.map(v => v.b.y1)) < room
+      && [...above, ...below].every(v => v.b.x0 > r.b.x0 - H * 0.5 && v.b.x1 < r.b.x1 + H * 0.5);
+    // Two lines of working with a minus sign between them are further apart than the parts of a fraction,
+    // unless the bar was written straight after what is above it and straight before what is below it.
+    let [above, below] = near(H * 0.75);
+    if (w(r) < H * 0.55 || !parts([above, below], H * 1.3)) {
+      [above, below] = near(H * 1.1);
+      if (!parts([above, below], H * 1.75) || !above.some(v => v.i < r.i && v.i > r.i - 3) || !below.some(v => v.i > r.i && v.i < r.i + 4)) continue;
+    }
+    for (const v of [...above, ...below]) tie(v, r);
+    barred.add(r);
+  }
+  // Signs, dots and other small marks belong to the nearest writing, first of all to the side.
+  const homes = [...big, ...barred];
+  for (const v of s) {
+    if (homes.includes(v) || !homes.length) continue;
+    const [x, y] = middle(v);
+    let best = null, far = Infinity;
+    for (const o of homes) {
+      const dx = Math.max(o.b.x0 - v.b.x1, 0, v.b.x0 - o.b.x1), dy = Math.max(o.b.y0 - y, 0, y - o.b.y1), d = dx * 0.5 + dy * 2 + Math.abs(middle(o)[1] - y) * 0.2 + Math.abs(middle(o)[0] - x) * 0.01;
+      if (d < far) { far = d; best = o; }
+    }
+    tie(v, best);
+  }
+  const boxes = () => { const m = new Map(); for (const v of s) { const r = root(v.i), g = m.get(r); m.set(r, g ? { box: join(g.box, v.b), v: [...g.v, v] } : { box: v.b, v: [v] }); } return [...m.values()]; };
+  // A power sits up and to the right of its base. It starts further right than its line does,
+  // which tells it from the end of the line above; or its base is alone under a fraction bar.
+  const power = (a, b) => b.box.x0 > a.box.x0 + H * 0.3
+    ? b.v.filter(v => v.b.x0 < b.box.x0 + H * 0.4)
+    : a.box.x0 > b.box.x0 && a.box.x1 < b.box.x1 + H * 0.5 && b.v.some(v => barred.has(v) && v.b.x0 < a.box.x0 + H * 0.4 && v.b.x1 > a.box.x1 - H * 0.6 && v.b.y1 < a.box.y1) ? b.v : [];
+  const equals = g => g.v.some(a => flat(a) && !barred.has(a) && g.v.some(b => b.i === a.i + 1 && flat(b) && over(a, b) > w(a) * 0.5 && Math.abs(middle(a)[1] - middle(b)[1]) < H * 0.6));
+  for (let again = true; again;) {
+    again = false;
+    const g = boxes();
+    outer: for (const a of g) for (const b of g) {
+      if (a === b || b.box.y0 > a.box.y1 || (b.box.x0 > a.box.x0 && equals(b))) continue;
+      const lead = b.v.filter(v => !flat(v)).sort((u, v) => u.b.x0 - v.b.x0)[0], far = H * (b.box.x1 - b.box.x0 < H * 5 ? 0.6 : 0.3);
+      const fits = lead && power(a, b).some(q => { const y = flat(q) ? lead : q; return a.v.some(o => !flat(o) && q.b.x0 > middle(o)[0] - H * 0.1 && q.b.x0 - o.b.x1 < H * 0.9
+        && y.b.y1 > o.b.y0 - far && middle(y)[1] < middle(o)[1] && y.b.y0 < o.b.y0 + H * 0.2); });
+      if (fits) { tie(a.v[0], b.v[0]); again = true; break outer; }
+    }
+  }
+  // A lone mark further right than the line it nearly touches is a part of that line, not a new one.
+  for (const g of boxes()) {
+    if (g.v.length > 3 || g.box.x1 - g.box.x0 > H * 1.6 || equals(g) || g.v.every(flat)) continue;
+    let best = null, far = H * 0.45;
+    for (const o of boxes()) {
+      if (o.v.includes(g.v[0]) || o.box.x0 > g.box.x0 - H * 0.5) continue;
+      for (const v of o.v) for (const q of g.v) {
+        const d = Math.hypot(Math.max(0, v.b.x0 - q.b.x1, q.b.x0 - v.b.x1), Math.max(0, v.b.y0 - q.b.y1, q.b.y0 - v.b.y1));
+        if (d < far) { far = d; best = v; }
+      }
+    }
+    if (best) tie(g.v[0], best);
+  }
+  // Pieces of one line that did not touch: powers, limits, and what stands beside a fraction.
+  for (let again = true; again;) {
+    again = false;
+    const g = boxes();
+    outer: for (const a of g) for (const b of g) {
+      if (a === b) continue;
+      const shared = Math.min(a.box.y1, b.box.y1) - Math.max(a.box.y0, b.box.y0), low = Math.min(a.box.y1 - a.box.y0, b.box.y1 - b.box.y0);
+      const side = Math.max(a.box.x0, b.box.x0) - Math.min(a.box.x1, b.box.x1);
+      if (shared > low * (side > 0 ? 0.35 : 0.55) && side < H * 6) { tie(a.v[0], b.v[0]); again = true; break outer; }
+    }
+  }
+  return boxes().sort((a, b) => a.box.y0 + a.box.y1 - b.box.y0 - b.box.y1).map(g => ({ box: g.box, strokes: g.v.sort((a, b) => a.i - b.i).map(v => v.p) }));
+}
+
 export const LINE_H = 48;
 /** Draws a line of writing 48 pixels high, dark on white. Returns the picture and how it maps to the page. */
 export function linePicture({ strokes, box }) {

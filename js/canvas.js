@@ -259,6 +259,8 @@ export class Surface {
         if (s) c.drawImage(s, 0, 0, p.w, p.h);
       }
       drawPaper(c, p);
+      // Lines that a tool points at, such as Check my working. They are never saved or shared.
+      for (const m of this.marks ?? []) if (m.page === p.id) { c.fillStyle = 'rgba(217, 119, 6, .18)'; c.fillRect(m.box.x0 - 8, m.box.y0 - 6, m.box.x1 - m.box.x0 + 16, m.box.y1 - m.box.y0 + 12); }
       const items = this.act?.items && this.act.page === i ? this.act.items : p.items;
       const lifted = this.act?.lift && this.act.page === i ? this.sel.ids : null;
       const r = this.replay;

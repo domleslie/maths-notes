@@ -1,6 +1,7 @@
 // Handwriting recognition for Maths Notes. Everything runs on the device, in a worker.
 //
 //   recogniseMaths(items, parseFormula) → { text, latex, confidence, plottable, sliders, candidates }
+//   checkWorking(items)                 → [{ box, text, latex, state, reason }]   one a line, top to bottom
 //   recogniseWords(items)               → { text, index }        store index with the page
 //   searchPage(index, query)            → { score, boxes }       score 0 means not found
 //   prepare('maths' | 'words')          → loads a model early, for example when the lasso is picked
@@ -30,6 +31,8 @@ function ask(job, arg) {
 export const writingText = items => `ink1:${inkOf(items).map(p => p.map(q => q.map(v => Math.round(v * 100)).join(' ')).join(',')).join(';')}`;
 
 export const prepare = name => ask('ready', name);
+/** state: first, ok, wrong, lost (a solution is missing), extra (one appeared) or unsure. */
+export const checkWorking = items => ask('working', inkOf(items));
 export const recogniseWords = items => ask('words', inkOf(items));
 
 export async function recogniseMaths(items, parseFormula) {
@@ -63,6 +66,6 @@ function curlyX({ tokens, p }) {
 }
 
 /** Files to keep for offline use, relative to this module. */
-export const FILES = ['index.js', 'ink.js', 'formula-text.js', 'search.js', 'worker.js', 'engine.js', 'sample.js', 'decode.js',
+export const FILES = ['index.js', 'ink.js', 'formula-text.js', 'search.js', 'worker.js', 'engine.js', 'sample.js', 'decode.js', 'working.js',
   'ort/ort.wasm.min.mjs', 'ort/ort-wasm-simd-threaded.mjs', ...[1, 2, 3].map(i => `ort/ort-wasm-simd-threaded.wasm.${i}`),
   'models/maths.onnx', 'models/maths.json', 'models/words.onnx.1', 'models/words.onnx.2', 'models/words.json'];
