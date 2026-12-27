@@ -19,6 +19,7 @@ Handwriting app for iPad and Apple Pencil. Plain HTML, CSS and JavaScript with n
 - `js/extras.js`: lesson tools in modules of their own, see PLUGINS.md
 - `js/values.js`: table of values
 - `js/calc.js` and `js/calculator/`: pop-up calculator, an fx-991ZA simulator; fonts Lexend and Barlow under the SIL Open Font License
+- `js/dice.js`, `coins`, `spinner`, `tree`, `venn`, `tiles`, `fractionbars`, `solids`: probability, algebra tile and 3D tools, with helpers `maths-kit`, `maths-chance`, `maths-mat`
 - `js/analyse.js`: roots, turning points, gradients and areas
 - `js/dark.js`: dark pages
 - `js/copies.js`: copy and paste, copies of lessons
