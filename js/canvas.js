@@ -15,6 +15,7 @@ import { placeGraph, snapToGraph } from './graph.js';
 import { drawItem, tapTarget } from './items.js';
 import { sheet } from './assets.js';
 import { night, shaded } from './dark.js';
+import { drift, settle, typing, wasTyping } from './viewport.js';
 
 export const A4 = { w: 794, h: 1123 };
 const GAP = 44, EDGE = 14;
@@ -39,6 +40,9 @@ export const newPage = paper => ({ id: uid(), ...A4, paper, items: [] });
 // Covers always sit on top of whatever they hide.
 const inOrder = items => (items.some(it => it.t === 'k') ? [...items.filter(it => it.t !== 'k'), ...items.filter(it => it.t === 'k')] : items);
 
+// Where the page's corner is in the browser's own measure: 0, 0 unless iPadOS has moved the app.
+const corner = { x: 0, y: 0 };
+const X = e => e.clientX - corner.x, Y = e => e.clientY - corner.y;
 const all = new Set(), hand = { last: -1e9, seen: false };
 const writing = () => { for (const s of all) if (s.act) return true; return false; };
 
@@ -79,6 +83,7 @@ export class Surface {
 
   /** The space the bars leave has changed. */
   room({ inset, pad, foot }) {
+    if (this.act) { this.waiting = { inset, pad, foot }; return; } // never move the page under the Pencil
     const same = inset === this.inset && pad.join() === this.pad.join();
     Object.assign(this, { inset, pad, foot });
     if (same) { this.clampView(); this.redraw(); } else this.fit();
@@ -163,7 +168,7 @@ export class Surface {
 
   resize(first) {
     if (this.act) this.up({ pointerId: this.act.id, type: 'pointercancel' });
-    const mid = first ? null : this.toDoc(this.W / 2, this.inset);
+    const mid = first ? null : this.toDoc(this.W / 2, this.inset), wide = this.W;
     this.dpr = Math.min(3, window.devicePixelRatio || 1);
     this.W = this.frame0.clientWidth; this.H = this.frame0.clientHeight;
     if (!this.host.clientWidth) { for (const c of [this.base, this.top]) c.width = c.height = 1; return; } // not showing
@@ -172,6 +177,7 @@ export class Surface {
       c.width = Math.round(this.W * this.dpr); c.height = Math.round(this.H * this.dpr);
     }
     this.layout();
+    if (!first && wide === this.W) { this.clampView(); this.redraw(); return; } // only the height changed, so stay where we were
     this.fit();
     if (mid) { this.view.y = this.inset - mid[1] * this.view.s; this.clampView(); this.redraw(); }
   }
@@ -349,10 +355,12 @@ export class Surface {
       document.addEventListener(n, e => {
         e.preventDefault();
         if (navigator.maxTouchPoints || this.act || !h.contains(e.target)) return;
-        if (n === 'gesturestart') from = this.view.s; else if (from) this.zoomTo(from * e.scale, e.clientX, e.clientY);
+        if (n === 'gesturestart') from = this.view.s; else if (from) this.zoomTo(from * e.scale, X(e), Y(e));
       }, { passive: false });
     }
     window.addEventListener('resize', () => this.resize());
+    // Turning the iPad can report the new size only after `resize`. The old picture would be stretched, with ink beside the Pencil.
+    new ResizeObserver(() => { if (!this.act) this.check(); }).observe(this.frame0);
     // iPadOS can throw away canvas contents while the app is in the background.
     for (const n of ['visibilitychange', 'pageshow']) addEventListener(n, () => document.hidden || this.later(), true);
   }
@@ -360,9 +368,9 @@ export class Surface {
   down(e) {
     e.preventDefault();
     // The first touch after typing only finishes the text.
-    const typing = document.activeElement?.tagName === 'TEXTAREA';
     if (document.activeElement !== document.body) document.activeElement?.blur?.();
-    if (typing) return;
+    if (wasTyping()) return;
+    this.check();
     if (e.pointerType === 'touch') {
       if (!this.opts.finger || this.penSeen || this.fingers.size) return this.fingerDown(e);
       // Drawing with a finger: a second finger soon after the first means scroll or zoom, not draw.
@@ -381,16 +389,16 @@ export class Surface {
     this.stopGlide();
     if (this.laser && this.opts.tool !== 'laser') this.laserOff();
     this.host.setPointerCapture?.(e.pointerId);
-    const part = this.tools.grabs(e.clientX, e.clientY, false);
+    const part = this.tools.grabs(X(e), Y(e), false);
     if (part) {
       this.act = { id: e.pointerId, kind: 'tool' };
-      this.tools.start(e.pointerId, e.clientX, e.clientY, part);
+      this.tools.start(e.pointerId, X(e), Y(e), part);
       return;
     }
     this.lastPen = performance.now();
-    const page = this.pageAtY(this.toDoc(e.clientX, e.clientY)[1]);
-    const act = { id: e.pointerId, page, type: e.pointerType, sx: e.clientX, sy: e.clientY, screen: [e.clientX, e.clientY], t0: performance.now() };
-    const p = this.toPage(page, e.clientX, e.clientY);
+    const page = this.pageAtY(this.toDoc(X(e), Y(e))[1]);
+    const act = { id: e.pointerId, page, type: e.pointerType, sx: X(e), sy: Y(e), screen: [X(e), Y(e)], t0: performance.now() };
+    const p = this.toPage(page, X(e), Y(e));
     act.from = act.to = p;
     this.act = act;
     // With any other tool the Pencil writes, even on top of a selected graph.
@@ -401,7 +409,7 @@ export class Surface {
     const tool = e.buttons & 32 ? 'eraser' : this.opts.tool;
     act.kind = { pen: 'ink', hl: 'ink', eraser: 'erase', lasso: 'lasso', shape: 'shape', graph: 'graph', laser: 'laser', cover: 'cover' }[tool];
     if (tool === 'shape' && this.opts.shape === 'auto') { act.kind = 'ink'; act.auto = true; }
-    if (act.kind === 'ink' || act.kind === 'shape') act.guide = this.tools.guide(e.clientX, e.clientY);
+    if (act.kind === 'ink' || act.kind === 'shape') act.guide = this.tools.guide(X(e), Y(e));
     if (act.guide) act.from = act.to = this.at(act, e);
     if (act.guide?.start) { act.kind = 'edge'; act.from = this.toPage(page, ...act.guide.start); }
     if (act.kind === 'ink') this.inkStart(act, tool === 'hl' ? 'hl' : 'pen', e);
@@ -411,31 +419,57 @@ export class Surface {
     else if (act.kind === 'shape') this.dragShape(act);
   }
 
+  /** Ink must land under the Pencil: put right anything that moved or resized the page without saying so. */
+  check() {
+    if (typing()) return; // the page is meant to be shifted while the keyboard is open
+    const d = drift();
+    if (d.scroll || d.view || d.scale) settle(false);
+    const r = this.frame0.getBoundingClientRect();
+    corner.x = r.left; corner.y = r.top;
+    if (!this.act && (this.frame0.clientWidth !== this.W || this.frame0.clientHeight !== this.H)) this.resize();
+  }
+
   /** Page position of an event, following a ruler or compass edge if the stroke started on one. */
-  at(act, e) { return act.guide ? this.toPage(act.page, ...act.guide.to(e.clientX, e.clientY)) : this.toPage(act.page, e.clientX, e.clientY); }
+  at(act, e) { return act.guide ? this.toPage(act.page, ...act.guide.to(X(e), Y(e))) : this.toPage(act.page, X(e), Y(e)); }
+
+  /** The Pencil positions an event brings, each one once and in order. */
+  samples(act, e) {
+    let list = e.getCoalescedEvents?.() ?? [];
+    if (!list.length) return [e];
+    // Positions reported in another frame than the event itself are moved to where the Pencil is.
+    const end = list.at(-1), dx = X(e) - X(end), dy = Y(e) - Y(end);
+    if (Math.hypot(dx, dy) > (Math.abs(e.timeStamp - end.timeStamp) < 1 ? 12 : 60)) {
+      this.moved = (this.moved ?? 0) + 1;
+      list = list.map(c => ({ clientX: c.clientX + dx, clientY: c.clientY + dy, pressure: c.pressure, altitudeAngle: c.altitudeAngle, tiltX: c.tiltX, tiltY: c.tiltY, timeStamp: c.timeStamp }));
+    }
+    // Safari on iPad can send the same positions again with the next event, which makes a stroke jump back and retrace itself.
+    const all = list.length;
+    list = list.filter(c => { if (c.timeStamp < act.newest) return false; act.newest = c.timeStamp; return true; });
+    this.repeats = (this.repeats ?? 0) + all - list.length;
+    return list.length ? list : [e];
+  }
 
   move(e) {
     if (e.pointerType === 'touch' && this.act?.id !== e.pointerId) return this.fingerMove(e);
     const act = this.act;
     if (!act || act.id !== e.pointerId) return;
     this.lastPen = performance.now();
-    act.screen = [e.clientX, e.clientY];
-    let events = e.getCoalescedEvents?.() ?? [];
-    if (!events.length) events = [e];
-    if (act.kind === 'tool') { this.tools.move(act.id, e.clientX, e.clientY); return; }
+    act.screen = [X(e), Y(e)];
+    const events = this.samples(act, e);
+    if (act.kind === 'tool') { this.tools.move(act.id, X(e), Y(e)); return; }
     act.to = this.at(act, e);
     switch (act.kind) {
       case 'ink': this.inkMove(act, events, e); break;
-      case 'erase': for (const c of events) this.erase(act, this.toPage(act.page, c.clientX, c.clientY)); break;
+      case 'erase': for (const c of events) this.erase(act, this.toPage(act.page, X(c), Y(c))); break;
       case 'lasso':
-        for (const c of events) act.poly.push(this.toPage(act.page, c.clientX, c.clientY));
+        for (const c of events) act.poly.push(this.toPage(act.page, X(c), Y(c)));
         this.drawLasso(act); break;
       case 'edge': this.drawEdge(act); break;
       case 'laser': this.shine(act.page, events); break;
       case 'shape': this.dragShape(act); break;
       case 'cover':
       case 'graph': this.dragGraph(act); break;
-      case 'move': act.moved ||= Math.hypot(e.clientX - act.sx, e.clientY - act.sy) > 4;
+      case 'move': act.moved ||= Math.hypot(X(e) - act.sx, Y(e) - act.sy) > 4;
         if (act.moved) {
           if (!act.lift) { act.lift = true; this.redraw(); this.on.select(); }
           this.drawTop(this.moveOf(act));
@@ -463,6 +497,7 @@ export class Surface {
     this.lastPen = performance.now();
     clearTimeout(act.hold);
     this.act = null;
+    if (this.waiting) { const w = this.waiting; this.waiting = null; setTimeout(() => this.room(w)); }
     if (act.kind === 'tool') { this.tools.end(act.id); return; }
     if (act.guide) this.tools.say(null);
     if (act.tap && Math.hypot(act.to[0] - act.from[0], act.to[1] - act.from[1]) * this.view.s < 6 && !(act.pts && strokeSpan(act.pts) * this.view.s > 6)) {
@@ -519,7 +554,7 @@ export class Surface {
     let w = this.opts.penSize * Math.max(0.2, 1 + k * (act.feel - 1));
     if (pen.nib) {
       // A slanted nib: thick one way, thin the other.
-      const n = act.pts?.length, [x, y] = this.toPage(act.page, e.clientX, e.clientY);
+      const n = act.pts?.length, [x, y] = this.toPage(act.page, X(e), Y(e));
       const dx = n ? x - act.pts[n - 3] : 0, dy = n ? y - act.pts[n - 2] : 0, d = Math.hypot(dx, dy);
       const slant = d > 0.3 ? Math.abs(Math.sin(Math.atan2(dy, dx) + Math.PI / 4)) : 0.6;
       act.nib = act.nib === undefined ? 0.6 : act.nib + (slant - act.nib) * 0.25;
@@ -577,7 +612,7 @@ export class Surface {
     }
     if (act.look.dash) this.drawDashes(act);
     else if (act.tool === 'pen') this.drawTip(act, e);
-    if (Math.hypot(e.clientX - act.hx, e.clientY - act.hy) > 4) this.armHold(act, e);
+    if (Math.hypot(X(e) - act.hx, Y(e) - act.hy) > 4) this.armHold(act, e);
   }
 
   /** Dashes have to be spaced along the whole stroke, so it is drawn afresh each time. */
@@ -595,7 +630,7 @@ export class Surface {
     const line = [act.mid, [P[n - 3], P[n - 2]]];
     if (this.opts.predict) {
       const ahead = e.getPredictedEvents?.() ?? [];
-      for (const a of ahead.slice(0, 3)) line.push(this.at(act, a));
+      for (const a of ahead.slice(0, 3)) if (Math.hypot(a.clientX - e.clientX, a.clientY - e.clientY) < 60) line.push(this.at(act, a));
     }
     c.lineWidth = act.rw; c.beginPath(); c.moveTo(...line[0]);
     for (const q of line.slice(1)) c.lineTo(...q);
@@ -682,7 +717,7 @@ export class Surface {
 
   shine(page, events) {
     const trail = this.laser.at(-1), now = performance.now();
-    for (const e of events) trail.push([...this.toPage(page, e.clientX, e.clientY), now]);
+    for (const e of events) trail.push([...this.toPage(page, X(e), Y(e)), now]);
     this.laserPage = page;
     this.drawLaser();
   }
@@ -709,7 +744,7 @@ export class Surface {
 
   // Draw a shape, keep the Pencil still for a moment, and it is tidied up.
   armHold(act, e) {
-    act.hx = e.clientX; act.hy = e.clientY;
+    act.hx = X(e); act.hy = Y(e);
     clearTimeout(act.hold);
     if (this.opts.tidy && !act.guide) act.hold = setTimeout(() => this.tidy(act), HOLD_MS);
   }
@@ -859,12 +894,12 @@ export class Surface {
     // resting on the glass. They stay ignored until they lift.
     const resting = this.resting(e), wide = Math.round(Math.max(e.width, e.height));
     this.touchNote = `${wide} wide, ${resting ? 'ignored as a hand' : `finger ${Math.min(2, this.fingers.size + 1)}`}`;
-    const part = !this.act && this.tools.grabs(e.clientX, e.clientY, true);
-    if (part) { this.host.setPointerCapture?.(e.pointerId); this.tools.start(e.pointerId, e.clientX, e.clientY, part); return; }
+    const part = !this.act && this.tools.grabs(X(e), Y(e), true);
+    if (part) { this.host.setPointerCapture?.(e.pointerId); this.tools.start(e.pointerId, X(e), Y(e), part); return; }
     if (resting || this.fingers.size >= 2) { this.ignored.add(e.pointerId); return; }
     this.stopGlide();
     this.host.setPointerCapture?.(e.pointerId);
-    this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.fingers.set(e.pointerId, { x: X(e), y: Y(e) });
     this.beginPan();
   }
   beginPan() {
@@ -876,10 +911,10 @@ export class Surface {
     } : null;
   }
   fingerMove(e) {
-    if (this.tools.move(e.pointerId, e.clientX, e.clientY)) return;
+    if (this.tools.move(e.pointerId, X(e), Y(e))) return;
     const f = this.fingers.get(e.pointerId), p = this.pan;
-    if (!f || !p || (p.n === 1 && !this.opts.oneFinger)) { if (f) { f.x = e.clientX; f.y = e.clientY; } return; }
-    f.x = e.clientX; f.y = e.clientY;
+    if (!f || !p || (p.n === 1 && !this.opts.oneFinger)) { if (f) { f.x = X(e); f.y = Y(e); } return; }
+    f.x = X(e); f.y = Y(e);
     const all = [...this.fingers.values()], [cx, cy] = centre(all), gap = spread(all);
     if (!p.started) {
       if (Math.hypot(cx - p.at[0], cy - p.at[1]) < 8 && Math.abs(gap - p.gap) < 8) return;
@@ -930,7 +965,7 @@ export class Surface {
     if (this.act) return;
     if (e.ctrlKey) {
       const s = Math.max(0.3, Math.min(8, this.view.s * Math.exp(-e.deltaY / 200))), k = s / this.view.s;
-      this.view = { s, x: e.clientX - (e.clientX - this.view.x) * k, y: e.clientY - (e.clientY - this.view.y) * k };
+      this.view = { s, x: X(e) - (X(e) - this.view.x) * k, y: Y(e) - (Y(e) - this.view.y) * k };
     } else { this.view.x -= e.deltaX; this.view.y -= e.deltaY; }
     this.clampView(); this.later();
   }

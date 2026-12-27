@@ -45,6 +45,9 @@ async function next() {
   if (busy || !queue.length) return;
   busy = true;
   const { id, job, arg } = queue.shift();
-  try { postMessage({ id, value: await run[job](arg) }); } catch (e) { postMessage({ id, error: String(e?.message ?? e) }); }
+  try {
+    const value = await run[job](arg);
+    postMessage({ id, value: job === 'maths' ? { beams: [...value], note: value.note } : value });
+  } catch (e) { postMessage({ id, error: String(e?.message ?? e) }); }
   busy = false; next();
 }

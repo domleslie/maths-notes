@@ -19,15 +19,87 @@ const join = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1
 
 // ---------- maths ----------
 
+/** Middle stroke size, the unit everything else is measured in. */
+function unit(strokes) {
+  const sizes = strokes.map(boxOf).map(b => Math.max(b.x1 - b.x0, b.y1 - b.y0)).sort((a, b) => a - b), s = sizes[sizes.length >> 1];
+  return s > 1e-6 ? s : sizes.at(-1) > 1e-6 ? sizes.at(-1) : 1;
+}
+
+/** Points further than tol from the line through their neighbours (Ramer, Douglas and Peucker). */
+function thin(p, tol) {
+  const keep = new Set([0, p.length - 1]), todo = [[0, p.length - 1]];
+  while (todo.length) {
+    const [i, j] = todo.pop(), [ax, ay] = p[i], dx = p[j][0] - ax, dy = p[j][1] - ay, l2 = dx * dx + dy * dy || 1e-9;
+    let far = tol, at = -1;
+    for (let k = i + 1; k < j; k++) {
+      const f = Math.max(0, Math.min(1, ((p[k][0] - ax) * dx + (p[k][1] - ay) * dy) / l2)), d = Math.hypot(p[k][0] - ax - f * dx, p[k][1] - ay - f * dy);
+      if (d > far) { far = d; at = k; }
+    }
+    if (at > 0) { keep.add(at); todo.push([i, at], [at, j]); }
+  }
+  return p.filter((_, i) => keep.has(i));
+}
+
+/** Drops points that are not numbers, and specks left on top of other ink. */
+export function tidied(strokes) {
+  const out = strokes.map(st => st.filter(q => Number.isFinite(q[0]) && Number.isFinite(q[1]))).filter(p => p.length);
+  if (!out.length) return out;
+  const s = unit(out), speck = out.map(p => { const b = boxOf(p); return Math.max(b.x1 - b.x0, b.y1 - b.y0) < s * 0.08; });
+  const touches = (p, o) => o.some(([x, y], i) => {
+    const [bx, by] = o[i + 1] ?? [x, y], dx = bx - x, dy = by - y, f = Math.max(0, Math.min(1, ((p[0] - x) * dx + (p[1] - y) * dy) / (dx * dx + dy * dy || 1e-9)));
+    return Math.hypot(p[0] - x - f * dx, p[1] - y - f * dy) < s * 0.08;
+  });
+  const left = out.filter((p, i) => !speck[i] || !out.some((o, k) => !speck[k] && touches(p[0], o)));
+  return left.length ? left : out;
+}
+
+/**
+ * Takes out points that jump back along the stroke. The maths model follows the path of the
+ * Pencil, so these confuse it even when they cannot be seen on the page.
+ */
+export function forward(strokes) {
+  const s = unit(strokes);
+  return strokes.map(st => {
+    const p = [];
+    for (const q of st) {
+      // Back near a recent point after a very short trip: forget the trip.
+      let trip = p.length ? Math.hypot(q[0] - p.at(-1)[0], q[1] - p.at(-1)[1]) : 0;
+      for (let k = p.length - 2; k >= 0 && k > p.length - 24 && trip < s * 0.3; k--) {
+        trip += Math.hypot(p[k + 1][0] - p[k][0], p[k + 1][1] - p[k][1]);
+        if (trip < s * 0.3 && Math.hypot(q[0] - p[k][0], q[1] - p[k][1]) < Math.min(s * 0.04, trip * 0.35)) { p.length = k + 1; break; }
+      }
+      p.push(q);
+    }
+    return thin(p, s * 0.02);
+  });
+}
+
+/** Evens out shaking, which matters most in small writing: neighbours closer than `reach` become one point. */
+export function steadied(strokes, reach) {
+  const r = unit(strokes) * reach;
+  return strokes.map(st => {
+    const out = [];
+    let group = [];
+    const flush = () => { if (group.length) out.push([0, 1].map(k => group.reduce((a, q) => a + q[k], 0) / group.length)); group = []; };
+    for (const q of st) {
+      if (group.length && Math.hypot(q[0] - group[0][0], q[1] - group[0][1]) > r) flush();
+      group.push(q);
+    }
+    flush();
+    return out;
+  });
+}
+
+/** The same strokes from left to right, for writing that was added to afterwards. */
+export const across = strokes => strokes.map(p => [boxOf(p), p]).sort(([a], [b]) => a.x0 + a.x1 - b.x0 - b.x1).map(v => v[1]);
+
 const STEP = 1 / 8;
 export const FEATURES = 7;
 
 /** Must match features() in training/feat.py exactly, or accuracy collapses. */
 export function mathsInput(strokes) {
   const boxes = strokes.map(boxOf);
-  const sizes = boxes.map(b => Math.max(b.x1 - b.x0, b.y1 - b.y0)).sort((a, b) => a - b);
-  let s = sizes[sizes.length >> 1];
-  if (s <= 1e-6) s = sizes.at(-1) > 1e-6 ? sizes.at(-1) : 1;
+  const s = unit(strokes);
   const all = boxes.reduce(join), cy = (all.y0 + all.y1) / 2;
   const out = [];
   let last = null;

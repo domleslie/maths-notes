@@ -2,6 +2,7 @@ import { Surface } from './canvas.js';
 import { Dock, PLACES } from './dock.js';
 import { Overview } from './overview.js';
 import { ZoomWindow, NO_TOOLS } from './zoomwin.js';
+import { watch } from './viewport.js';
 import { night, shade } from './dark.js';
 import { clip } from './copies.js';
 import { PAPERS, paperPicker } from './paper.js';
@@ -18,10 +19,10 @@ import { Library, purge, sendFiles, sheet, pickFile, pdfPages } from './library.
 import { Media, mmss, timer } from './media.js';
 import { events as assets, forgetAll, forgetSheets } from './assets.js';
 import { parseEquation, typedForm, equationSize, drawEquation } from './equation.js';
-import { Indexer, keepOffline, prepare, readMaths } from './reader.js';
+import { Indexer, keepOffline, prepare, readMaths, writingText } from './reader.js';
 import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
 
-const VERSION = 10; // the same number as CACHE in sw.js
+const VERSION = 11; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -118,6 +119,7 @@ function measureBar() {
   zoomwin.place(x0, x1, innerHeight - t.bottom);
 }
 addEventListener('resize', () => measureBar());
+watch({ busy: () => panes.some(p => p.surface.act) || !!zoomwin.lens?.act, after: () => { for (const p of panes) p.surface.check(); } });
 /** The part of the page in use that nothing covers. */
 const clear = () => ({ x0: surface.pad[0], y0: surface.inset, x1: innerWidth - surface.pad[1], y1: innerHeight - surface.foot });
 
@@ -654,6 +656,8 @@ async function readSelection(want) {
     return;
   }
   if (run !== reading || popFor !== 'read' || surface.sel !== sel) return;
+  // Made before the tap, because Safari only allows copying straight from it.
+  const copyText = r.note ? await writingText(strokes).catch(() => '') : '';
   const all = [r, ...r.candidates].filter(q => q.latex), graph = want === 'graph';
   const usable = graph ? all.filter(q => q.plottable) : all;
   const form = q => { try { return graph ? q.text : typedForm(q.latex); } catch { return q.text || q.latex; } };
@@ -680,6 +684,12 @@ async function readSelection(want) {
         graph && near ? make('button', { className: 'plain', textContent: 'Add to graph', tap: use(e => addToGraph(near.id, e)) }) : null,
         make('button', { className: 'main', textContent: graph ? 'New graph' : 'Replace writing', tap: use(graph ? e => graphFrom(strokes, e) : e => equationFrom(strokes, e)) })),
     ]);
+    if (r.note) {
+      $('pop').append(make('p', { className: 'why', textContent: `Version ${VERSION}: ${String(r.note).slice(0, 300)}` }),
+        make('button', { className: 'row', textContent: 'Copy this writing', tap: async () => {
+          try { await navigator.clipboard.writeText(copyText); toast('Copied. Paste it into the chat with Claude.'); } catch { toast('It could not be copied.'); }
+        } }));
+    }
     if (!value) { err.hidden = true; input.placeholder = 'Type it here'; }
   };
   show(choices[0] ?? '');
@@ -929,6 +939,14 @@ function placeFloats() {
 // ---------- Pencil readings ----------
 
 let samples = 0, events = 0, frames = 0, lag = 0, last = null, running = false;
+/** For finding out why ink and Pencil disagree: every measure of where the page and the Pencil are. */
+function where() {
+  const r = $('stage').getBoundingClientRect(), v = window.visualViewport, n = q => q.map(x => Math.round(x)).join(' '), c = last?.getCoalescedEvents?.().at(-1);
+  return [`Page      ${n([r.left, r.top, r.width, r.height])}, canvas ${n([surface.W, surface.H, surface.base.width, surface.base.height])}`,
+    `Window    ${n([innerWidth, innerHeight, scrollX, scrollY])}, view ${n([v.offsetLeft, v.offsetTop, v.width, v.height])} x${v.scale.toFixed(2)}`,
+    `Position  ${last ? `${n([last.clientX, last.clientY])}, page ${n([last.pageX, last.pageY])}, screen ${n([last.screenX, last.screenY])}, last ${c ? n([c.clientX, c.clientY]) : '–'}` : '–'}`,
+    `View      ${n([surface.view.x, surface.view.y])} x${surface.view.s.toFixed(2)}`].join('\n');
+}
 function countSample(e, n) { samples += n; events++; lag += performance.now() - e.timeStamp; last = e; }
 function showStats() {
   $('stats').hidden = !opts.stats;
@@ -943,7 +961,7 @@ function showStats() {
       const k = 1000 / (now - t);
       const wait = events ? (lag / events).toFixed(1) + ' ms' : '–';
       const ahead = last?.getPredictedEvents ? last.getPredictedEvents().length : 'no';
-      $('stats').textContent = `Screen    ${Math.round(frames * k)} per second\nPencil    ${Math.round(samples * k)} points per second\nWait      ${wait}\nPressure  ${last ? last.pressure.toFixed(2) : '–'}\nAhead     ${ahead}\nTouch     ${surface.touchNote ?? '–'}`;
+      $('stats').textContent = `Screen    ${Math.round(frames * k)} per second\nPencil    ${Math.round(samples * k)} points per second\nWait      ${wait}\nPressure  ${last ? last.pressure.toFixed(2) : '–'}\nAhead     ${ahead}\nTouch     ${surface.touchNote ?? '–'}\nRepeats   ${surface.repeats ?? 0}, moved ${surface.moved ?? 0}\n${where()}`;
       t = now; samples = events = frames = lag = 0;
     }
     requestAnimationFrame(tick);

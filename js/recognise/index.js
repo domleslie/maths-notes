@@ -26,11 +26,15 @@ function ask(job, arg) {
   return new Promise((ok, no) => { waiting.set(++n, { ok, no }); worker.postMessage({ id: n, job, arg }); });
 }
 
+/** The path of the writing as short text, to paste to Claude when a reading fails. */
+export const writingText = items => `ink1:${inkOf(items).map(p => p.map(q => q.map(v => Math.round(v * 100)).join(' ')).join(',')).join(';')}`;
+
 export const prepare = name => ask('ready', name);
 export const recogniseWords = items => ask('words', inkOf(items));
 
 export async function recogniseMaths(items, parseFormula) {
-  return rank(await ask('maths', inkOf(items)), parseFormula);
+  const { beams, note } = await ask('maths', inkOf(items));
+  return { ...rank(beams, parseFormula), ...(note && { note }) };
 }
 
 /** Puts readings that make sense as a graph ahead of slightly likelier ones that do not. */
@@ -59,6 +63,6 @@ function curlyX({ tokens, p }) {
 }
 
 /** Files to keep for offline use, relative to this module. */
-export const FILES = ['index.js', 'ink.js', 'formula-text.js', 'search.js', 'worker.js', 'engine.js', 'decode.js',
+export const FILES = ['index.js', 'ink.js', 'formula-text.js', 'search.js', 'worker.js', 'engine.js', 'sample.js', 'decode.js',
   'ort/ort.wasm.min.mjs', 'ort/ort-wasm-simd-threaded.mjs', ...[1, 2, 3].map(i => `ort/ort-wasm-simd-threaded.wasm.${i}`),
   'models/maths.onnx', 'models/maths.json', 'models/words.onnx.1', 'models/words.onnx.2', 'models/words.json'];

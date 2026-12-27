@@ -4,7 +4,7 @@ import { getPages, getWords, lessons, putWords } from './store.js';
 import { pagePrint } from './export.js';
 import { parseFormula } from './formula.js';
 
-const STORE = 'recogniser-4'; // change when anything in js/recognise/ changes, and READER in sw.js with it
+const STORE = 'recogniser-5'; // change when anything in js/recognise/ changes, and READER in sw.js with it
 const READ = 2; // raise to have every lesson looked at again for search
 const home = new URL('./recognise/', import.meta.url);
 let lib;
@@ -12,6 +12,7 @@ const load = () => (lib ??= import('./recognise/index.js').catch(e => { lib = nu
 
 export const prepare = () => load().then(R => R.prepare('maths')).catch(() => {});
 export const readMaths = async strokes => (await load()).recogniseMaths(strokes, parseFormula);
+export const writingText = async strokes => (await load()).writingText(strokes);
 export const searchPage = async () => (await load()).searchPage;
 
 /** After the app is open and quiet, keep the recogniser's 23 MB on the device for offline use. */
