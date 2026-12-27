@@ -138,19 +138,24 @@ export function recognise(pts, w) {
   const bw = x1 - x0, bh = y1 - y0, diag = Math.hypot(bw, bh);
   const a = p[0], b = p[p.length - 1], gap = Math.hypot(b[0] - a[0], b[1] - a[1]);
 
-  if (gap > 0.85 * L && simplify(p, 0.06 * gap).length === 2) {
-    return { kind: 'line', start: a, poly: true, pts: flat([a, levelled(a, b)], w) };
+  // Trembling, most of all while holding still at the end, must not count against a straight line.
+  const near = Math.min(8, 0.15 * gap), n = raw.findLastIndex(q => Math.hypot(q[0] - b[0], q[1] - b[1]) > near) + 1, rest = raw.slice(n);
+  const end = [0, 1].map(k => rest.reduce((t, q) => t + q[k], 0) / rest.length), way = [...raw.slice(0, n), end], span = Math.hypot(end[0] - a[0], end[1] - a[1]);
+  const calm = simplify(way, Math.max(2, 0.03 * span)), long = calm.reduce((t, q, k) => t + (k ? Math.hypot(q[0] - calm[k - 1][0], q[1] - calm[k - 1][1]) : 0), 0);
+  const off = Math.max(...way.map(q => Math.abs((q[0] - a[0]) * (end[1] - a[1]) - (q[1] - a[1]) * (end[0] - a[0])) / (span || 1)));
+  if (span > 0.9 * long && off < Math.max(0.075 * span, Math.min(5, 0.12 * span))) {
+    return { kind: 'line', start: a, poly: true, pts: flat([a, levelled(a, end)], w) };
   }
 
   if (gap < 0.2 * L) {
     if (Math.min(bw, bh) < 0.12 * diag) return null;
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    const off = p.reduce((s, [x, y]) => s + Math.abs(Math.hypot((x - cx) / (bw / 2), (y - cy) / (bh / 2)) - 1), 0) / p.length;
+    const uneven = p.reduce((s, [x, y]) => s + Math.abs(Math.hypot((x - cx) / (bw / 2), (y - cy) / (bh / 2)) - 1), 0) / p.length;
     const round = () => {
       const r = (bw + bh) / 4, circle = Math.abs(bw - bh) < 0.2 * Math.max(bw, bh);
       return { kind: circle ? 'circle' : 'ellipse', pts: ellipse(cx, cy, circle ? r : bw / 2, circle ? r : bh / 2, w) };
     };
-    if (off < 0.07) return round();
+    if (uneven < 0.07) return round();
     // Start from the point furthest from the middle: it is always a corner.
     let s = 0, far = 0;
     p.forEach(([x, y], i) => { const d = Math.hypot(x - cx, y - cy); if (d > far) { far = d; s = i; } });
@@ -164,7 +169,7 @@ export function recognise(pts, w) {
       if (square && tilt < 10) v = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
       return { kind: 'quad', poly: true, pts: flat([...v, v[0]], w) };
     }
-    return off < 0.14 ? round() : null;
+    return uneven < 0.14 ? round() : null;
   }
 
   const bend = simplify(p, 0.035 * diag);

@@ -1,5 +1,5 @@
 // Keeps a copy of the app on the device so it opens with no internet.
-const CACHE = 'maths-notes-11';
+const CACHE = 'maths-notes-12';
 const READER = 'recogniser-5'; // the same as STORE in js/reader.js
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icons/180.png', 'icons/192.png', 'icons/512.png',
   ...['pdf.min.js', 'pdf.worker.min.js', 'wasm/jbig2.wasm', 'wasm/openjpeg.wasm', 'wasm/qcms_bg.wasm'].map(f => `vendor/pdfjs/${f}`),

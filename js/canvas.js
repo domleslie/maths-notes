@@ -20,7 +20,7 @@ import { drift, settle, typing, wasTyping } from './viewport.js';
 export const A4 = { w: 794, h: 1123 };
 const GAP = 44, EDGE = 14;
 const WIDTH_STEP = 0.12;
-const HOLD_MS = 480;
+const HOLD_MS = 420, STILL = 9; // how long the Pencil must rest, and how far (CSS px) it may tremble meanwhile
 // Just after writing, a contact wider than this (CSS px) is a palm. At other times size says nothing:
 // Safari on iPad reports 42 px for a light fingertip and over 80 for a flat one.
 const PALM = 100;
@@ -612,7 +612,7 @@ export class Surface {
     }
     if (act.look.dash) this.drawDashes(act);
     else if (act.tool === 'pen') this.drawTip(act, e);
-    if (Math.hypot(X(e) - act.hx, Y(e) - act.hy) > 4) this.armHold(act, e);
+    if (Math.hypot(X(e) - act.hx, Y(e) - act.hy) > STILL) this.armHold(act, e);
   }
 
   /** Dashes have to be spaced along the whole stroke, so it is drawn afresh each time. */
