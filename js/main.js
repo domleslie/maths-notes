@@ -25,7 +25,7 @@ import { parseEquation, typedForm, equationSize, drawEquation } from './equation
 import { Indexer, keepOffline, prepare, readMaths, writingText } from './reader.js';
 import { flatten, makePdf, pageImages, pagePrint, shareState } from './export.js';
 
-const VERSION = 14; // the same number as CACHE in sw.js
+const VERSION = 15; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];

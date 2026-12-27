@@ -40,9 +40,30 @@ function thin(p, tol) {
   return p.filter((_, i) => keep.has(i));
 }
 
-/** Drops points that are not numbers, and specks left on top of other ink. */
+/**
+ * iPad Safari can send the last few points a second time, so the stroke jumps back and retraces itself.
+ * Two points in a row that are exactly the same as two just before give it away. App versions up to 10 saved such ink.
+ */
+function unrepeated(strokes) {
+  const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1], recent = 40;
+  const repeats = strokes.some(p => p.some((q, i) => {
+    for (let k = Math.max(0, i - recent); k < i; k++) if (same(p[k], q) && same(p[k + 1], p[i + 1]) && !same(q, p[i + 1])) return true;
+    return false;
+  }));
+  return !repeats ? strokes : strokes.map(st => {
+    const p = [];
+    for (const q of st) {
+      let k = p.length - 1;
+      while (k >= 0 && k > p.length - recent && !same(p[k], q)) k--;
+      if (k >= 0 && same(p[k], q)) p.length = k + 1; else p.push(q);
+    }
+    return p;
+  });
+}
+
+/** Drops repeated points, points that are not numbers, and specks left on top of other ink. */
 export function tidied(strokes) {
-  const out = strokes.map(st => st.filter(q => Number.isFinite(q[0]) && Number.isFinite(q[1]))).filter(p => p.length);
+  const out = unrepeated(strokes.map(st => st.filter(q => Number.isFinite(q[0]) && Number.isFinite(q[1])))).filter(p => p.length);
   if (!out.length) return out;
   const s = unit(out), speck = out.map(p => { const b = boxOf(p); return Math.max(b.x1 - b.x0, b.y1 - b.y0) < s * 0.08; });
   const touches = (p, o) => o.some(([x, y], i) => {
