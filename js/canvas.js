@@ -13,6 +13,7 @@ import {
 import { makeShape, levelled, recognise, isScribble } from './shapes.js';
 import { placeGraph, snapToGraph } from './graph.js';
 import { drawItem, tapTarget } from './items.js';
+import { hand, inHand, besidePencil, pencilBusy } from './hand.js';
 import { sheet } from './assets.js';
 import { night, shaded } from './dark.js';
 import { drift, settle, typing, wasTyping } from './viewport.js';
@@ -43,7 +44,7 @@ const inOrder = items => (items.some(it => it.t === 'k') ? [...items.filter(it =
 // Where the page's corner is in the browser's own measure: 0, 0 unless iPadOS has moved the app.
 const corner = { x: 0, y: 0 };
 const X = e => e.clientX - corner.x, Y = e => e.clientY - corner.y;
-const all = new Set(), hand = { last: -1e9, seen: false };
+const all = new Set();
 const writing = () => { for (const s of all) if (s.act) return true; return false; };
 
 export class Surface {
@@ -909,12 +910,12 @@ export class Surface {
   /** True if a touch is the hand that is writing. */
   resting(e) {
     const since = performance.now() - this.lastPen;
-    return writing() || since < 350 || (since < 1000 && Math.max(e.width, e.height) > PALM);
+    return writing() || pencilBusy(350) || since < 350 || (since < 1000 && Math.max(e.width, e.height) > PALM);
   }
   fingerDown(e) {
     // Touches that start while the Pencil is writing, or just after, are the hand
     // resting on the glass. They stay ignored until they lift.
-    const resting = this.resting(e), wide = Math.round(Math.max(e.width, e.height));
+    const resting = this.resting(e) || besidePencil(e), wide = Math.round(Math.max(e.width, e.height));
     this.touchNote = `${wide} wide, ${resting ? 'ignored as a hand' : `finger ${Math.min(2, this.fingers.size + 1)}`}`;
     const part = !this.act && this.tools.grabs(X(e), Y(e), true);
     if (part) { this.host.setPointerCapture?.(e.pointerId); this.tools.start(e.pointerId, X(e), Y(e), part); return; }
@@ -923,7 +924,11 @@ export class Surface {
       const act = { id: e.pointerId, page, type: 'touch', sx: X(e), sy: Y(e), screen: [X(e), Y(e)], t0: performance.now(), from: at, to: at };
       if (this.takeHold(act, at, 26)) { this.host.setPointerCapture?.(e.pointerId); this.act = act; return; }
     }
-    if (resting || this.fingers.size >= 2) { this.ignored.add(e.pointerId); return; }
+    if (resting) { this.ignored.add(e.pointerId); return; }
+    // With the Pencil in use, a third touch, or two almost on top of each other, are the side of a hand.
+    const near = [...this.fingers.values()].some(f => Math.hypot(f.x - X(e), f.y - Y(e)) < 70);
+    if (this.fingers.size && inHand() && (this.fingers.size >= 2 || near)) { this.ignored.add(e.pointerId); this.dropFingers(true); return; }
+    if (this.fingers.size >= 2) { this.ignored.add(e.pointerId); return; }
     this.stopGlide();
     this.host.setPointerCapture?.(e.pointerId);
     this.fingers.set(e.pointerId, { x: X(e), y: Y(e) });
@@ -933,7 +938,7 @@ export class Surface {
     const f = [...this.fingers.values()];
     this.pan = f.length ? {
       n: f.length, started: this.pan?.started && f.length > 1 ? true : false,
-      at: centre(f), gap: spread(f), view: { ...this.view },
+      at: centre(f), gap: spread(f), view: { ...this.view }, zoom: false,
       origin: this.pan?.origin ?? { ...this.view }, t0: this.pan?.t0 ?? performance.now(), v: 0, lt: performance.now(), ly: centre(f)[1],
     } : null;
   }
@@ -943,13 +948,26 @@ export class Surface {
     if (!f || !p || (p.n === 1 && !this.opts.oneFinger)) { if (f) { f.x = X(e); f.y = Y(e); } return; }
     f.x = X(e); f.y = Y(e);
     const all = [...this.fingers.values()], [cx, cy] = centre(all), gap = spread(all);
+    const careful = inHand();
+    if (this.opts.still) { // locked: fingers can tap, but not move the page
+      if (!p.moved && Math.hypot(cx - p.at[0], cy - p.at[1]) > 12) p.moved = true;
+      if (!p.told && Math.hypot(cx - p.at[0], cy - p.at[1]) > 90 && !careful) { p.told = true; this.on.locked?.(); }
+      return;
+    }
     if (!p.started) {
-      if (Math.hypot(cx - p.at[0], cy - p.at[1]) < 8 && Math.abs(gap - p.gap) < 8) return;
+      const slop = careful ? 22 : 8;
+      if (Math.hypot(cx - p.at[0], cy - p.at[1]) < slop && Math.abs(gap - p.gap) < slop) return;
+      // A hand lies still first and slides later. A finger that wants to scroll moves at once.
+      if (careful && performance.now() - p.t0 > 500) { this.dropFingers(); return; }
       p.started = true; p.at = [cx, cy]; p.gap = gap;
       return;
     }
     const lo = Math.min(0.4, this.fitScale());
-    const s = p.n > 1 ? Math.max(lo, Math.min(8, p.view.s * gap / p.gap)) : p.view.s;
+    if (p.n > 1 && !p.zoom) {
+      // Two fingers that scroll never keep exactly the same distance, so zooming has to be meant.
+      if (Math.abs(gap - p.gap) > (careful ? Math.max(26, p.gap * 0.14) : 0)) { p.zoom = true; if (careful) { p.gap = gap; p.at = [cx, cy]; p.view = { ...this.view }; } }
+    }
+    const s = p.n > 1 && p.zoom ? Math.max(lo, Math.min(8, p.view.s * gap / p.gap)) : p.view.s;
     this.view = { s, x: cx - (p.at[0] - p.view.x) * s / p.view.s, y: cy - (p.at[1] - p.view.y) * s / p.view.s };
     const now = performance.now();
     if (now > p.lt) { p.v = p.v * 0.6 + ((cy - p.ly) / (now - p.lt)) * 0.4; p.lt = now; p.ly = cy; }
@@ -960,8 +978,9 @@ export class Surface {
     if (!this.fingers.delete(e.pointerId)) return;
     const p = this.pan;
     if (!this.fingers.size && p) {
+      if (p.started) this.panned = { origin: p.origin, view: { ...this.view }, t0: p.t0, t: performance.now(), careful: inHand() };
       if (p.started && p.n === 1 && performance.now() - p.lt < 60) this.glide(p.v);
-      else if (!p.started && p.n === 1 && e.type === 'pointerup') {
+      else if (!p.started && !p.moved && p.n === 1 && e.type === 'pointerup') {
         const i = this.pageAtY(this.toDoc(...p.at)[1]), hit = tapTarget(this.pages[i].items, ...this.toPage(i, ...p.at));
         if (hit) this.on.tap(i, hit, this.toPage(i, ...p.at)); else if (!this.penSeen) this.on.hint();
       }
@@ -969,8 +988,13 @@ export class Surface {
     } else this.beginPan();
   }
   /** The Pencil has landed: anything the hand was doing a moment ago was an accident. */
-  dropFingers() {
-    if (this.pan?.started && performance.now() - this.pan.t0 < 900) { this.view = this.pan.origin; this.clampView(); this.redraw(); }
+  dropFingers(always = false) {
+    const now = performance.now(), last = this.panned;
+    let back = this.pan?.started && (always || now - this.pan.t0 < (inHand() ? 2500 : 900)) ? this.pan.origin : null;
+    // A short nudge that ended just before the Pencil landed was the hand finding its place.
+    if (!back && last?.careful && now - last.t < 450 && last.t - last.t0 < 600 && Math.hypot(last.view.x - last.origin.x, last.view.y - last.origin.y) < 90) back = last.origin;
+    this.panned = null;
+    if (back) { this.stopGlide(); this.view = back; this.clampView(); this.redraw(); }
     for (const id of this.fingers.keys()) this.ignored.add(id);
     this.fingers.clear(); this.pan = null;
     if (this.frame) this.redraw();

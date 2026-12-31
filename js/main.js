@@ -2,13 +2,15 @@ import { Surface } from './canvas.js';
 import { Dock, PLACES } from './dock.js';
 import { Overview } from './overview.js';
 import { ZoomWindow, NO_TOOLS } from './zoomwin.js';
-import { watch } from './viewport.js';
+import { watch, typing } from './viewport.js';
 import { night, shade } from './dark.js';
 import { clip } from './copies.js';
 import { PAPERS, paperPicker } from './paper.js';
 import { uid, transformed, unionBox } from './geometry.js';
 import { drawItem } from './items.js';
 import { PRESETS, placeGraph, scales, handles, dragHandle, tangentText, shadedArea, curve } from './graph.js';
+import { guard, pencilBusy } from './hand.js';
+import { writePad } from './pad.js';
 import { EXTRAS, EXTRA_GROUPS, loadExtra, extra } from './extras.js';
 import { textHeight } from './items.js';
 import { show } from './analyse.js';
@@ -25,7 +27,7 @@ import { parseEquation, typedForm, equationSize, drawEquation } from './equation
 import { Indexer, keepOffline, prepare, readMaths, writingText } from './reader.js';
 import { flatten, makePdf, pageImages, pagePng, pagePrint, shareState } from './export.js';
 
-const VERSION = 17; // the same number as CACHE in sw.js
+const VERSION = 18; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -44,7 +46,7 @@ const opts = {
   tool: 'pen', penColour: COLOURS[0], penSize: 2.3, hlColour: HL_COLOURS[0], hlSize: 18, eraserSize: 34,
   eraseWhole: false, shape: 'auto', dash: false, graph: 'four',
   pen: 'pen', colours: COLOURS, hlColours: HL_COLOURS, sizes: SIZES,
-  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, remind: 7, dark: false, along: true, split: 0.5, dock: 'top', dockAt: null, shareKind: 'images',
+  pressure: 0.6, predict: true, tidy: true, scribble: true, ring: true, oneFinger: true, finger: false, stats: false, paper: 'grid', favBar: true, remind: 7, dark: false, along: true, split: 0.5, dock: 'top', dockAt: null, shareKind: 'images', still: false,
   favs: [
     { tool: 'pen', pen: 'pen', c: '#1b2430', size: 2.3 }, { tool: 'pen', pen: 'pen', c: '#1d5fd1', size: 2.3 },
     { tool: 'pen', pen: 'pen', c: '#cf2f2f', size: 2.3 }, { tool: 'pen', pen: 'pencil', c: '#1b2430', size: 2.3 },
@@ -70,6 +72,7 @@ const common = {
   placed: (page, g) => { $('toast').hidden = true; set('tool', 'pen'); surface.select({ page, ids: new Set([g.id]) }); if (!g.line) openGraphPanel(g.id); },
   stats: (e, n) => opts.stats && countSample(e, n),
   hint: () => toast('Write with the Apple Pencil. Use fingers to scroll and zoom.'),
+  locked: () => toast('The page is held still. Tap the lock to move it with your fingers again.', 4000),
   grab: (i, p, reach) => grabHandle(i, p, reach),
   tap: (i, it, at) => {
     if (it.t === 'v') media.play(it);
@@ -99,13 +102,14 @@ const everywhere = () => { for (const p of panes) p.surface.later(); if (zoomwin
 assets.ready = everywhere;
 assets.idle = () => surface.idle;
 assets.failed = () => toast('A page of the PDF could not be drawn.');
-let dock, room = '';
+let dock, room = '', presenting = false;
 /** Fit the page into the space the bars leave. */
 function measureBar() {
   if (!dock || !panes.length || dock.moving) return;
-  const bar = $('bar').offsetHeight, t = dock.takes(), css = document.documentElement.style;
-  css.setProperty('--bar', bar + 'px'); css.setProperty('--inset', bar + t.top + 'px'); css.setProperty('--foot', t.bottom + 'px'); css.setProperty('--rim', t.right + 'px');
-  const x0 = t.left, x1 = innerWidth - t.right, y0 = bar + t.top, y1 = innerHeight - t.bottom - zoomwin.height, side = panes[1]?.open;
+  // In presenter view the tools lie over the page, so that showing them does not move it.
+  const bar = $('bar').offsetHeight, t = presenting ? { top: 0, bottom: 0, left: 0, right: 0 } : dock.takes(), css = document.documentElement.style;
+  css.setProperty('--bar', bar + 'px'); css.setProperty('--inset', (presenting ? 0 : bar) + t.top + 'px'); css.setProperty('--foot', t.bottom + 'px'); css.setProperty('--rim', t.right + 'px');
+  const x0 = t.left, x1 = innerWidth - t.right, y0 = (presenting ? 0 : bar) + t.top, y1 = innerHeight - t.bottom - zoomwin.height, side = panes[1]?.open;
   css.setProperty('--foot', t.bottom + zoomwin.height + 'px');
   const key = [x0, x1, y0, y1, side, side && opts.split, side && innerHeight].join();
   if (key !== room) {
@@ -267,7 +271,7 @@ async function leave({ surface, keeper }) {
 }
 async function showLibrary() {
   for (const f of [...floats.values()]) f.close(); // tool windows belong to the lesson that was open
-  closePop(); surface.select(null); media.stopAll();
+  present(false); closePop(); surface.select(null); media.stopAll();
   await Promise.all(panes.map(leave));
   library.show();
 }
@@ -290,12 +294,29 @@ const toolButtons = TOOLS.map(([k, name]) => make('button', {
 }));
 $('tools').append(...toolButtons);
 $('undo').innerHTML = icon('undo'); $('redo').innerHTML = icon('redo'); $('more').innerHTML = icon('more');
-$('home').innerHTML = icon('home'); $('add').innerHTML = icon('plus'); $('share').innerHTML = icon('share'); $('untuck').innerHTML = icon('tuck');
+$('home').innerHTML = icon('home'); $('add').innerHTML = icon('plus'); $('share').innerHTML = icon('share');
 press($('home'), showLibrary);
 press($('add'), () => togglePop('add', $('add')));
-press($('untuck'), () => tuck(false));
+press($('untuck'), () => peek(true));
+press($('present'), () => present(!presenting));
+press($('lock'), () => { closePop(); set('still', !opts.still); drawLock(); toast(opts.still ? 'The page is held still. Only the Pencil works on it.' : 'Fingers scroll and zoom the page again.'); });
+function drawLock() { $('lock').innerHTML = icon(opts.still ? 'lock' : 'unlock'); $('lock').setAttribute('aria-pressed', opts.still); }
+$('present').innerHTML = icon('screen'); drawLock();
 $('share').addEventListener('click', openShare);
-function tuck(on) { closePop(); $('bar').hidden = $('pens').hidden = on; $('untuck').hidden = !on; measureBar(); }
+/** Presenter view shows the class nothing but the page. The tools come when asked for, and go at the next touch on the page. */
+function present(on) {
+  if (on === presenting) return;
+  const first = on && !localStorage.getItem('presented');
+  if (first) { localStorage.setItem('presented', 1); toast('Tap the grey dot at the top right to get your tools.', 5000); }
+  closePop(); presenting = on;
+  $('present').setAttribute('aria-pressed', on);
+  peek(!on);
+  clearTimeout(presentTimer);
+  if (on) document.body.dataset.present = first ? 'first' : ''; else delete document.body.dataset.present;
+  if (first) presentTimer = setTimeout(() => { if (presenting) document.body.dataset.present = ''; }, 5000);
+}
+let presentTimer;
+function peek(on) { closePop(); $('bar').hidden = $('pens').hidden = !on; $('untuck').hidden = on; measureBar(); }
 $('grip').innerHTML = icon('grip');
 dock = new Dock({
   place: opts.dock, at: opts.dockAt,
@@ -393,7 +414,35 @@ function openPop(key, anchor, fill) {
 function togglePop(key, anchor) { const was = popFor === key; closePop(); if (!was) openPop(key, anchor, PANELS[key]); }
 function closePop() { if (popFor) { document.activeElement?.blur?.(); popFor = null; $('pop').hidden = true; } }
 const refill = () => { const s = $('pop').scrollTop; $('pop').replaceChildren(...PANELS[popFor]()); $('pop').scrollTop = s; };
-for (const id of ['stage', 'side', 'zoomwin']) $(id).addEventListener('pointerdown', closePop, true);
+const pages = ['stage', 'side', 'zoomwin'], onPage = el => pages.some(id => $(id).contains(el));
+guard(onPage);
+// Something is being filled in: a hand that rests beside it must not close it, or the keyboard.
+const filling = () => (popFor && !$('pop').hidden && !!$('pop').querySelector('input:not([type=range]):not([type=color])')) || typing();
+const rests = new Map();
+addEventListener('pointerdown', e => {
+  if (!onPage(e.target)) return;
+  if (e.pointerType === 'pen' && popFor && filling()) {
+    // Writing in a box often runs over its edge.
+    const b = $('pop').getBoundingClientRect(), far = Math.hypot(Math.max(b.left - e.clientX, 0, e.clientX - b.right), Math.max(b.top - e.clientY, 0, e.clientY - b.bottom));
+    if (far < 44) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  }
+  if (e.pointerType === 'touch' && filling()) {
+    rests.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), alone: !rests.size });
+    if (typing() || surface.resting(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    return;
+  }
+  closePop();
+  if (presenting && !$('bar').hidden && !(e.pointerType === 'touch' && surface.resting(e))) peek(false);
+}, true);
+// A short, clean tap with one finger still means: I have finished here.
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => {
+  const r = rests.get(e.pointerId);
+  if (!rests.delete(e.pointerId) || n === 'pointercancel' || !r.alone || rests.size) return;
+  if (performance.now() - r.t > 220 || Math.hypot(e.clientX - r.x, e.clientY - r.y) > 10 || Math.max(e.width, e.height) > 100 || pencilBusy(1500)) return;
+  if (typing()) document.activeElement.blur(); else closePop();
+}, true);
+// Without this, Safari itself ends the typing when the hand touches the page.
+addEventListener('touchstart', e => { if (onPage(e.target) && typing() && e.cancelable) e.preventDefault(); }, { capture: true, passive: false });
 
 const heading = s => make('h2', { textContent: s });
 const row = (name, fn, o = {}) => make('button', { className: 'row ' + (o.cls ?? ''), [o.tap ? 'tap' : 'press']: fn, disabled: !!o.off, ...(o.on !== undefined && { 'aria-pressed': o.on }) },
@@ -525,7 +574,7 @@ const PANELS = {
     ];
   },
   more: () => [
-    row('Hide the toolbar', () => tuck(true), { icon: 'tuck', small: 'So the class sees only the page' }),
+    row(presenting ? 'Leave presenter view' : 'Presenter view', () => present(!presenting), { icon: 'screen', small: 'The class sees only the page. A grey dot brings your tools.' }),
     row('Where the pens go', () => openPop('dock', $('more'), PANELS.dock), { small: PLACES.find(q => q[0] === dock.place)[1] }),
     zoomRow(), besideRow(),
     toggle('Favourite pens', 'favBar'),
@@ -579,7 +628,7 @@ function openGraphPanel(id) {
       return out;
     }
     if (!g.line) {
-      out.push(heading('Plot functions'));
+      out.push(make('div', { className: 'head' }, heading('Plot functions'), make('button', { textContent: 'Done', tap: () => { document.activeElement?.blur?.(); closePop(); } })));
       const fns = [...g.fns, { e: '', c: COLOURS[(g.fns.length + 1) % COLOURS.length] }];
       fns.forEach((fn, i) => {
         const err = make('p', { className: 'err', hidden: true });
@@ -594,7 +643,18 @@ function openGraphPanel(id) {
           save({ fns: next }); again();
         };
         input.addEventListener('change', apply);
-        out.push(make('div', { className: 'fn' }, make('i', { '--c': shade(fn.c) }), input,
+        const write = make('button', { className: 'write', html: icon('write'), 'aria-label': `Write function ${i + 1} by hand`, press: () => {
+          document.activeElement?.blur?.(); prepare();
+          floats.get('pad')?.close();
+          writePad({ panel: floatPanel, preview, check: e => parseFormula(e, !!g.deg), finger: () => opts.finger, done: e => {
+            const now = find();
+            if (!now) return;
+            const next = now.fns.slice();
+            if (i < next.length) next[i] = { ...next[i], e }; else next.push({ e, c: fn.c });
+            save({ fns: next }); again();
+          } });
+        } });
+        out.push(make('div', { className: 'fn' }, make('i', { '--c': shade(fn.c) }), input, write,
           i < g.fns.length ? make('button', { textContent: '×', 'aria-label': 'Remove function', press: () => { save({ fns: find().fns.filter((_, k) => k !== i) }); again(); } }) : null), err);
       });
       const letters = [...new Set(g.fns.flatMap(fn => { try { return parseFormula(fn.e, !!g.deg).letters; } catch { return []; } }))].sort();

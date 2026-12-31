@@ -22,6 +22,7 @@ Handwriting app for iPad and Apple Pencil. Plain HTML, CSS and JavaScript with n
 - `js/dice.js`, `coins`, `spinner`, `tree`, `venn`, `tiles`, `fractionbars`, `solids`: probability, algebra tile and 3D tools, with helpers `maths-kit`, `maths-chance`, `maths-mat`
 - `js/questions*.js`: question generator; `js/formulas.js`: information sheets and formulas
 - `js/check.js`: Check my working, with `js/recognise/working.js`
+- `js/hand.js`: tells the writing hand from fingers; `js/pad.js`: write a function by hand
 - `js/analyse.js`: roots, turning points, gradients and areas
 - `js/dark.js`: dark pages
 - `js/copies.js`: copy and paste, copies of lessons
