@@ -27,7 +27,7 @@ import { parseEquation, typedForm, equationSize, drawEquation } from './equation
 import { Indexer, keepOffline, prepare, readMaths, writingText } from './reader.js';
 import { flatten, makePdf, pageImages, pagePng, pagePrint, shareState } from './export.js';
 
-const VERSION = 18; // the same number as CACHE in sw.js
+const VERSION = 19; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -846,28 +846,39 @@ async function openShare() {
   closePop(); surface.select(null);
   const l = lesson();
   if (!l) return;
-  const sets = { all: surface.pages, new: [], changed: [], shared: [] };
-  const sort = () => { for (const k of ['new', 'changed', 'shared']) sets[k] = surface.pages.filter(p => shareState(l, p) === k); };
+  // Pages after the last one with writing have not been reached in class, so they stay out unless asked for.
+  const total = surface.pages.length, last = test => surface.pages.findLastIndex(p => p.items.some(test)) + 1;
+  let upTo = last(it => it.t === 's') || last(() => true) || surface.current + 1;
+  const sets = { all: [], new: [], changed: [], shared: [] };
+  const sort = () => { sets.all = surface.pages.slice(0, upTo); for (const k of ['new', 'changed', 'shared']) sets[k] = sets.all.filter(p => shareState(l, p) === k); };
   sort();
-  const before = () => sets.changed.length + sets.shared.length > 0;
+  const before = () => surface.pages.some(p => l.shared[p.id]);
   const numbers = pages => { const n = pages.map(pageNumber), s = n.length > 8 ? [...n.slice(0, 7), `${n.length - 7} more`] : n; return `${n.length > 1 ? 'pages' : 'page'} ${s.length > 1 ? `${s.slice(0, -1).join(', ')} and ${s.at(-1)}` : s[0]}`; };
   // New and edited pages are never mixed: OneNote would put them together in one new page.
-  let which = !before() || (sets.new.length > 0) === (sets.changed.length > 0) ? 'all' : sets.new.length ? 'new' : 'changed';
+  // All pages so far are the usual choice, so that a lesson taught over two days is still one page in OneNote.
+  let which = 'all';
+  const reach = n => { upTo = Math.max(1, Math.min(total, n)); sort(); if (!sets[which].length) which = 'all'; reset(); };
   const body = make('div');
   const go = make('button', { className: 'main' });
   let ready = null, run = 0, copied = null;
   const reset = () => { run++; ready = null; go.disabled = false; go.textContent = 'Prepare pages'; draw(); };
   const about = () => ({
-    all: `All ${surface.pages.length} pages in order.${before() ? ' You shared this lesson before, so delete the old page in OneNote afterwards.' : ''}`,
+    all: `${upTo === 1 ? 'Page 1' : `Pages 1 to ${upTo} in order`}, together on one new OneNote page.${before() ? ' You shared this lesson before, so delete the older OneNote page afterwards.' : ''}`,
     new: `Only ${numbers(sets.new)}, not shared before.`,
     changed: `Only ${numbers(sets.changed)}, edited since you shared. The older ${sets.changed.length > 1 ? 'pictures stay' : 'picture stays'} in OneNote until you delete ${sets.changed.length > 1 ? 'them' : 'it'}.`,
   })[which];
   const draw = () => {
-    const choices = [['all', surface.pages.length > 1 ? `Whole lesson (${surface.pages.length})` : 'Whole lesson'], ...(before() && sets.new.length ? [['new', `New pages (${sets.new.length})`]] : []), ...(sets.changed.length ? [['changed', `Edited pages (${sets.changed.length})`]] : [])];
+    const choices = [['all', upTo === total ? `Whole lesson (${total})` : `Pages so far (${upTo})`], ...(before() && sets.new.length ? [['new', `New pages (${sets.new.length})`]] : []), ...(sets.changed.length ? [['changed', `Edited pages (${sets.changed.length})`]] : [])];
     const now = surface.pages[surface.current], some = [...new Set([...sets.changed.slice(0, 8), now])].sort((a, b) => pageNumber(a) - pageNumber(b));
     body.replaceChildren(...[
       choices.length > 1 && segments(choices, which, v => { which = v; reset(); }),
+      total > 1 && make('div', { className: 'upto' }, make('span', { textContent: 'Last page to share' }),
+        make('button', { type: 'button', textContent: '−', 'aria-label': 'One page fewer', disabled: upTo === 1, tap: () => reach(upTo - 1) }),
+        make('b', { textContent: `${upTo} of ${total}` }),
+        make('button', { type: 'button', textContent: '+', 'aria-label': 'One page more', disabled: upTo === total, tap: () => reach(upTo + 1) }),
+        make('button', { type: 'button', className: 'end', textContent: 'All', disabled: upTo === total, tap: () => reach(total) })),
       make('p', { textContent: about() }),
+      upTo < total && make('p', { className: 'tip', textContent: `${upTo + 1 === total ? `Page ${total} is` : `Pages ${upTo + 1} to ${total} are`} left out.` }),
       !sets.new.length && !sets.changed.length && make('p', { className: 'tip', textContent: 'Nothing has changed since you last shared.' }),
       segments([['images', 'Pictures'], ['pdf', 'One PDF file']], opts.shareKind, v => { set('shareKind', v); reset(); }),
       make('p', { className: 'tip', textContent: opts.shareKind === 'pdf' ? 'The PDF arrives in OneNote as an attached file.' : 'Each time you share, OneNote makes a new page. Every picture has its page number and the time under it.' }),

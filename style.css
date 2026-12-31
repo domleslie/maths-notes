@@ -325,3 +325,9 @@ textarea { position: fixed; z-index: 4; margin: 0; padding: 0; border: 0; outlin
 .fn .write svg { width: 21px; height: 21px; }
 #pop .head { display: flex; align-items: center; justify-content: space-between; }
 #pop .head button { min-height: 40px; padding: 0 12px; color: var(--accent); font-weight: 600; }
+
+.upto { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.upto span { flex: 1; }
+.upto b { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; }
+.upto button { width: 44px; height: 40px; background: var(--soft); font-size: 20px; }
+.upto .end { width: auto; padding: 0 14px; margin: 0; font-size: 15px; }
