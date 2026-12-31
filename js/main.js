@@ -27,7 +27,7 @@ import { parseEquation, typedForm, equationSize, drawEquation } from './equation
 import { Indexer, keepOffline, prepare, readMaths, writingText } from './reader.js';
 import { flatten, makePdf, pageImages, pagePng, pagePrint, shareState } from './export.js';
 
-const VERSION = 19; // the same number as CACHE in sw.js
+const VERSION = 20; // the same number as CACHE in sw.js
 const colourName = c => COLOUR_NAMES[COLOURS.indexOf(c)] ?? HL_NAMES[HL_COLOURS.indexOf(c)] ?? `Colour ${c}`;
 const COLOURS = ['#1b2430', '#1d5fd1', '#cf2f2f', '#1a8a4a', '#8a3fc0'];
 const COLOUR_NAMES = ['Black', 'Blue', 'Red', 'Green', 'Purple'];
@@ -298,7 +298,7 @@ $('home').innerHTML = icon('home'); $('add').innerHTML = icon('plus'); $('share'
 press($('home'), showLibrary);
 press($('add'), () => togglePop('add', $('add')));
 press($('untuck'), () => peek(true));
-press($('present'), () => present(!presenting));
+press($('present'), () => (presenting ? present(false) : togglePop('screen', $('present'))));
 press($('lock'), () => { closePop(); set('still', !opts.still); drawLock(); toast(opts.still ? 'The page is held still. Only the Pencil works on it.' : 'Fingers scroll and zoom the page again.'); });
 function drawLock() { $('lock').innerHTML = icon(opts.still ? 'lock' : 'unlock'); $('lock').setAttribute('aria-pressed', opts.still); }
 $('present').innerHTML = icon('screen'); drawLock();
@@ -474,6 +474,12 @@ function swapColour(c) {
 const tiles = list => make('div', { className: 'tiles' }, ...list.map(([k, name, fn]) =>
   make('button', { tap: () => { closePop(); fn(); } }, make('span', { html: icon(k) }), name)));
 const PANELS = {
+  screen: () => [
+    heading('What the class sees'),
+    row('Presenter view', () => { closePop(); present(true); }, { icon: 'screen', small: 'Hides the tools on this iPad, for AirPlay' }),
+    row(cast?.link.connected ? 'Shown on the Mac' : 'Show on the Mac', openCast, { icon: 'beside', small: cast ? CAST_STATES[cast.link.state] : 'The class sees only the page. Your tools stay here.', tap: true }),
+    ...(cast ? [row('Stop showing on the Mac', stopCast, { tap: true })] : []),
+  ],
   dock: () => [
     heading('Where the pens go'),
     ...PLACES.map(([k, name]) => row(name, () => { closePop(); dock.put(k, true); }, { on: dock.place === k })),
@@ -860,6 +866,15 @@ async function openShare() {
   const reach = n => { upTo = Math.max(1, Math.min(total, n)); sort(); if (!sets[which].length) which = 'all'; reset(); };
   const body = make('div');
   const go = make('button', { className: 'main' });
+  const usual = [l.title || l.topic || 'Lesson', l.date].join(' ');
+  const name = make('input', { type: 'text', value: l.noteName ?? usual, placeholder: usual, 'aria-label': 'Name of the OneNote page', maxLength: 120 });
+  const named = () => name.value.trim() || usual;
+  name.addEventListener('change', () => { if (named() === usual) delete l.noteName; else l.noteName = named(); keeper.soon(); });
+  const naming = make('div', { className: 'naming' }, make('h3', { textContent: 'Name of the OneNote page' }),
+    make('div', { className: 'pair' }, name, make('button', { type: 'button', className: 'plain', textContent: 'Copy', 'aria-label': 'Copy the name', tap: async () => {
+      try { await navigator.clipboard.writeText(named()); toast('The name is copied. Paste it in the title box in OneNote.', 4000); } catch { toast('The name could not be copied.'); }
+    } })),
+    make('p', { className: 'tip', textContent: 'If the title box in OneNote is empty, paste the name there before you tap Send.' }));
   let ready = null, run = 0, copied = null;
   const reset = () => { run++; ready = null; go.disabled = false; go.textContent = 'Prepare pages'; draw(); };
   const about = () => ({
@@ -894,11 +909,15 @@ async function openShare() {
       ] : []),
     ].filter(Boolean));
   };
-  const title = [l.title || l.topic || 'Lesson', l.date].join(' ').replace(/[\\/:*?"<>|]/g, '-');
+  // Named when sharing, so that the name can still change after the pages are prepared.
+  const wrapUp = made => {
+    const file = named().replace(/[\\/:*?"<>|]/g, '-');
+    return made.map(({ blob, page }) => (page ? new File([blob], `${file} page ${String(pageNumber(page)).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }) : new File([blob], `${file}.pdf`, { type: 'application/pdf' })));
+  };
   go.addEventListener('click', async () => {
     if (ready) {
-      const { files, pages } = ready;
-      if (!await sendFiles(files)) return;
+      const { made, pages } = ready;
+      if (!await sendFiles(wrapUp(made), named())) return;
       await markShared(pages); close(); toast('Marked as shared.');
       return;
     }
@@ -906,15 +925,13 @@ async function openShare() {
     go.disabled = true;
     const step = i => { if (mine === run) go.textContent = `Page ${i + 1} of ${pages.length}…`; };
     try {
-      const files = opts.shareKind === 'pdf'
-        ? [new File([await makePdf(pages, step)], `${title}.pdf`, { type: 'application/pdf' })]
-        : (await pageImages(pages, step, pageLabel)).map(({ blob, page }) => new File([blob], `${title} page ${String(pageNumber(page)).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }));
+      const made = opts.shareKind === 'pdf' ? [{ blob: await makePdf(pages, step) }] : await pageImages(pages, step, pageLabel);
       if (mine !== run) return;
-      ready = { files, pages }; go.textContent = 'Share to OneNote';
+      ready = { made, pages }; go.textContent = 'Share to OneNote';
     } catch { toast('The pages could not be prepared.'); go.textContent = 'Try again'; }
     go.disabled = false;
   });
-  const close = sheet('Share this lesson', [body], [go]);
+  const close = sheet('Share this lesson', [naming, body], [go]);
   reset();
 }
 
@@ -1028,6 +1045,61 @@ function hideSteps(work) {
   surface.select(null); set('tool', 'pen'); surface.redraw();
   toast(`${lines.length} steps hidden. Tap to show the next one.`, 4500);
 }
+
+// ---------- the class page on the Mac (js/cast.js, js/class.js) ----------
+
+const CAST_STATES = {
+  off: 'Off', looking: 'Looking for the Mac…', waiting: 'Open the class page on the Mac', linking: 'Connecting…', on: 'Connected', lost: 'Reconnecting…',
+  blocked: 'This network keeps the two apart. The Mac shows what to try.', noservice: 'The internet or ntfy.sh cannot be reached',
+};
+let cast = null, castSheet = null; // castSheet refreshes the window about it, if that is open
+const castSaved = () => { try { return JSON.parse(localStorage.getItem('cast')) ?? {}; } catch { return {}; } };
+async function getCast() {
+  const { Cast } = await import('./cast.js');
+  return cast ??= new Cast(
+    () => ({ surface, lens: zoomwin.open ? zoomwin.lens : null, instruments: surface === panes[0].surface ? instruments : null, open: !!lesson() && $('library').hidden }),
+    s => {
+      $('present').dataset.cast = s;
+      if (s === 'blocked') toast('The iPad and the Mac cannot reach each other on this network. The Mac shows what to try.', 7000);
+      if (popFor === 'screen') refill();
+      castSheet?.(s);
+    });
+}
+function stopCast() {
+  closePop(); cast?.stop(); cast = null; delete $('present').dataset.cast;
+  localStorage.setItem('cast', JSON.stringify({ ...castSaved(), on: false }));
+}
+async function startCast(code) { const c = await getCast(); localStorage.setItem('cast', JSON.stringify({ code, on: true })); c.start(code); }
+async function openCast() {
+  closePop();
+  const { readCode, showCode } = await import('./link.js'), { code } = castSaved(), where = new URL('class.html', location.href);
+  const input = make('input', { type: 'text', value: code ? showCode(code) : '', placeholder: 'Code from the Mac', 'aria-label': 'Code from the Mac', autocapitalize: 'none', autocomplete: 'off', spellcheck: false, maxLength: 16 });
+  const state = make('p', { className: 'castnow', role: 'status' });
+  const say = s => { state.textContent = s === 'on' ? 'Connected. The Mac shows only your page.' : s && s !== 'off' ? CAST_STATES[s] : ''; };
+  const main = make('button', { className: 'main', textContent: 'Connect', tap: () => {
+    const c = readCode(input.value);
+    if (!c) { state.textContent = 'The code has 10 letters and numbers.'; return; }
+    input.blur(); startCast(c);
+  } });
+  const paste = make('div', {}, make('button', { type: 'button', className: 'plain', textContent: 'Connect by copy and paste', tap: byPaste }));
+  async function byPaste() {
+    const c = await getCast(), text = await c.link.copyOffer();
+    const box = make('input', { type: 'text', placeholder: 'Paste the answer from the Mac', 'aria-label': 'Answer from the Mac' });
+    box.addEventListener('input', () => { if (box.value.trim()) c.link.pasteAnswer(box.value).catch(() => { state.textContent = 'That is not the answer from the Mac.'; }); });
+    paste.replaceChildren(make('p', { className: 'tip', textContent: 'Tap the same button on the Mac. Copy this, paste it on the Mac, then paste the Mac’s answer below. No outside service is used.' }),
+      make('button', { type: 'button', className: 'plain', textContent: 'Copy for the Mac', tap: async e => { try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch { toast('It could not be copied.'); } } }), box);
+  }
+  sheet('Show only the page on the Mac', [
+    make('p', { textContent: `1. On the Mac, open ${where.host}${where.pathname}` }),
+    make('p', { textContent: '2. Type the code that it shows.' }), input, state,
+    make('p', { className: 'tip', textContent: 'To find each other, the iPad and the Mac leave short locked notes on ntfy.sh, a free public message service. It can see your internet address and the web address of this app, but cannot read the notes. Your lesson goes straight from the iPad to the Mac.' }),
+    make('p', { className: 'tip', textContent: 'Videos do not play on the Mac page. Use presenter view for those.' }), paste,
+  ], [main]);
+  castSheet = s => { if (state.isConnected) say(s); else castSheet = null; };
+  say(cast?.link.state);
+}
+{ const { code, on } = castSaved(); if (on && code) setTimeout(() => startCast(code).catch(() => {}), 1500); }
+document.addEventListener('visibilitychange', () => document.hidden || cast?.link.wake());
 
 // ---------- tools in modules of their own (PLUGINS.md) ----------
 

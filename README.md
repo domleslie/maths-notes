@@ -41,3 +41,7 @@ If anything in `js/recognise/` changes, also change `STORE` in `js/reader.js` an
 
 - `js/recognise/models/maths.onnx` was trained on Google's MathWriting collection, CC BY-NC-SA 4.0. It may not be used commercially. See `js/recognise/README.md` for this and the other recogniser files.
 - `vendor/pdfjs` is Apache 2.0.
+
+## The class page
+
+`class.html`, opened on another computer, shows only the page that is written on, while the iPad keeps its tools. The lesson goes straight from the iPad to that computer over WebRTC, with no server in between. To find each other the two use [ntfy.sh](https://ntfy.sh), a public message service that sees their internet addresses, the web address of the app and a few encrypted notes, or copy and paste. Nothing is sent until someone taps Start or Connect. See `js/link.js`, `js/cast.js` and `js/class.js`.

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Maths Notes for the class</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icons/192.png">
+<link rel="stylesheet" href="style.css">
+<style>
+  #stage { pointer-events: none; overflow: hidden; }
+  #instruments { transform-origin: 0 0; overflow: visible; }
+  #frame { position: fixed; z-index: 1; pointer-events: none; box-shadow: 0 0 0 100vmax #d5dade; }
+  [data-dark] #frame { box-shadow: 0 0 0 100vmax #0c0e10; }
+  #clock { position: fixed; z-index: 2; right: 18px; top: 14px; padding: 4px 16px; border-radius: 12px; background: var(--card); box-shadow: 0 1px 6px rgba(30,41,55,.25); font-size: 44px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #clock.over { background: var(--bad); color: #fff; }
+  #note { position: fixed; z-index: 2; left: 12px; bottom: 12px; padding: 5px 11px; border-radius: 9px; background: var(--haze); color: var(--quiet); font-size: 13px; }
+  #full { position: fixed; z-index: 3; right: 12px; bottom: 12px; width: 44px; height: 44px; display: grid; place-items: center; background: var(--haze); }
+  #full svg { width: 24px; height: 24px; }
+  .still { cursor: none; }
+  .still #full { opacity: 0; }
+  #cover { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; overflow: auto; padding: 24px; background: var(--chrome); cursor: default; }
+  #card { width: min(560px, 100%); font-size: 17px; line-height: 1.5; }
+  #card h1 { font-size: 28px; line-height: 1.2; margin: 0 0 12px; text-wrap: balance; }
+  #card p { margin: 0 0 16px; }
+  #card .tip { font-size: 15px; color: var(--quiet); }
+  #card button { min-height: 44px; padding: 0 18px; background: var(--soft); }
+  #card button.main { background: var(--accent); color: var(--on); font-weight: 600; margin-bottom: 20px; }
+  #card button.plain { background: none; box-shadow: none; padding: 0; color: var(--accent); }
+  #card .code { display: block; margin: 0 0 16px; font: 600 52px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .04em; -webkit-user-select: text; user-select: text; }
+  #card .pair { display: flex; flex-wrap: wrap; gap: 10px; }
+  #card ol { margin: 0 0 18px; padding-left: 22px; }
+  #card li { margin-bottom: 12px; }
+  #card li button { margin-top: 8px; }
+  #card textarea { position: static; display: block; min-width: 0; max-width: 100%; width: 100%; margin: 0 0 14px; box-shadow: none; outline: none; resize: none; font: 13px/1.4 ui-monospace, Menlo, monospace; padding: 10px; border: 1px solid var(--edge); border-radius: 9px; background: var(--card); color: inherit; -webkit-user-select: text; user-select: text; touch-action: auto; }
+</style>
+</head>
+<body>
+<main id="stage"><canvas></canvas><canvas></canvas></main>
+<div id="frame"></div>
+<output id="clock" hidden></output>
+<div id="note" role="status" hidden></div>
+<button id="full" aria-label="Full screen"></button>
+<div id="cover"><div id="card"></div></div>
+<script type="module" src="js/class.js"></script>
+</body>
+</html>

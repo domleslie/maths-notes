@@ -331,3 +331,12 @@ textarea { position: fixed; z-index: 4; margin: 0; padding: 0; border: 0; outlin
 .upto b { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; }
 .upto button { width: 44px; height: 40px; background: var(--soft); font-size: 20px; }
 .upto .end { width: auto; padding: 0 14px; margin: 0; font-size: 15px; }
+
+/* Name of the OneNote page, and the class page on the Mac */
+.naming { margin-bottom: 14px; }
+.naming .pair { display: flex; gap: 8px; margin-top: 6px; }
+.naming input { flex: 1; }
+.castnow { min-height: 1.4em; margin: 8px 0; color: var(--accent); font-weight: 600; }
+#present { position: relative; }
+#present[data-cast]::after { content: ''; position: absolute; right: 5px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: #d97706; border: 2px solid var(--chrome); }
+#present[data-cast=on]::after { background: #1a8a4a; }

@@ -7,6 +7,8 @@ const docs = new Map();     // file id → promise of a PDF document
 const sheets = new Map();   // 'file:page' → { canvas, width, used }
 let budget = 36e6;          // most PDF pixels kept at once; iPadOS stops giving canvases beyond a limit
 
+/** Where files come from. The class page asks the iPad instead. */
+export const source = { get: getFile };
 export const events = { ready: () => {}, idle: () => true, failed: () => {} };
 
 export function picture(id) {
@@ -19,7 +21,7 @@ export function picture(id) {
 export async function loadPicture(id) {
   const have = pictures.get(id)?.img;
   if (have) return have;
-  const f = await getFile(id);
+  const f = await source.get(id);
   if (!f) throw new Error('Picture missing');
   const img = new Image(), url = URL.createObjectURL(new Blob([f.data], { type: f.type }));
   img.src = url;
@@ -47,7 +49,7 @@ function doc(id) {
   if (!docs.has(id)) {
     // Keep only one or two PDFs open.
     if (docs.size > 1) { const [k, d] = docs.entries().next().value; docs.delete(k); d.then(p => p.loadingTask.destroy(), () => {}); }
-    const p = getFile(id).then(f => { if (!f) throw new Error('PDF missing'); return openPdf(f.data); });
+    const p = source.get(id).then(f => { if (!f) throw new Error('PDF missing'); return openPdf(f.data); });
     p.catch(() => docs.delete(id));
     docs.set(id, p);
   }

@@ -271,9 +271,9 @@ export class Library {
 const size = b => (b > 1e6 ? `${(b / 1e6).toFixed(b > 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 
 /** Opens the iPad share sheet, or downloads where there is none. True if it went through. */
-export async function sendFiles(files) {
+export async function sendFiles(files, title) {
   if (navigator.canShare?.({ files })) {
-    try { await navigator.share({ files }); return true; } catch (e) {
+    try { await navigator.share({ files, ...(title && { title }) }); return true; } catch (e) {
       if (e.name === 'AbortError') return false;
       toast('Sharing did not open. Tap the button again.'); return false;
     }
